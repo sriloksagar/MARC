@@ -331,134 +331,139 @@ public struct MenuBarPopoverView: View {
     // MARK: - Spatial Tab
 
     private var spatialSection: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                // Mode Picker: Automatic (Acoustic) vs Manual (5 Keys)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Source Arrangement")
-                            .font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { state.spatialMode },
-                            set: { state.setSpatialMode($0) }
-                        )) {
-                            ForEach(SpatialArrangementMode.allCases, id: \.self) { m in
-                                Text(m.label).tag(m)
-                            }
+        VStack(alignment: .leading, spacing: 10) {
+            // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Source Arrangement")
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { state.spatialMode },
+                        set: { state.setSpatialMode($0) }
+                    )) {
+                        ForEach(SpatialArrangementMode.allCases, id: \.self) { m in
+                            Text(m.label).tag(m)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 170)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+
+                if state.spatialMode == .automatic {
+                    HStack(spacing: 6) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Text(state.availableMicLabel)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
                     }
 
-                    if state.spatialMode == .automatic {
+                    Button {
+                        state.runAcousticSpatialScan()
+                    } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "mic.fill")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                            Text(state.availableMicLabel)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-
-                        Button {
-                            state.runAcousticSpatialScan()
-                        } label: {
-                            HStack(spacing: 6) {
-                                if state.isAcousticScanning {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Image(systemName: "waveform.and.mic")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                Text(state.isAcousticScanning ? "Scanning Speakers…" : "Detect Audio Sources")
+                            if state.isAcousticScanning {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "waveform.and.mic")
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
+                            Text(state.isAcousticScanning ? "Scanning Speakers…" : "Detect Audio Sources")
+                                .font(.system(size: 11.5, weight: .semibold))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.isAcousticScanning || state.endpoints.isEmpty)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.isAcousticScanning || state.endpoints.isEmpty)
 
-                        if !state.acousticStatusMessage.isEmpty {
-                            Text(state.acousticStatusMessage)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    } else {
-                        Text("Assign 5 directional keys (Left, Up, Center, Down, Right) and distance per source. Mix & L/R balance update automatically.")
+                    if !state.acousticStatusMessage.isEmpty {
+                        Text(state.acousticStatusMessage)
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                } else {
+                    Text("Click any slot in the + layout to place an audio source relative to you.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
 
-                // Visual Mini Desk Stage Preview
-                spatialDeskPreview
+            // + Symbol 5-Dropdown Spatial Grid + Human Listener Figure
+            VStack(spacing: 8) {
+                // Top: Up
+                HStack {
+                    Spacer()
+                    spatialPlusSlot(direction: .up)
+                    Spacer()
+                }
 
-                // Per-Source 5-Key + Distance Controls
-                let isManual = (state.spatialMode == .manual)
-                ForEach(state.endpoints) { ep in
-                    let placement = state.spatialPlacements[ep.id] ?? .default
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
+                // Middle: Left | Center | Right
+                HStack(spacing: 8) {
+                    spatialPlusSlot(direction: .left)
+                    spatialPlusSlot(direction: .center)
+                    spatialPlusSlot(direction: .right)
+                }
+
+                // Bottom: Down
+                HStack {
+                    Spacer()
+                    spatialPlusSlot(direction: .down)
+                    Spacer()
+                }
+
+                // Human figure at the bottom showing relative listener position
+                VStack(spacing: 2) {
+                    Image(systemName: "figure.stand")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text("You (Listener)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 4)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+            )
+
+            // Compact Distance Row per Speaker
+            if !state.endpoints.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(state.endpoints) { ep in
+                        let placement = state.spatialPlacements[ep.id] ?? .default
+                        HStack(spacing: 8) {
                             Image(systemName: ep.role.defaultSymbol)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(accentColor(for: ep.role))
-                            Text(ep.name)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .frame(width: 14)
+
+                            Text(shortLabel(ep.name))
+                                .font(.system(size: 11, weight: .medium))
                                 .lineLimit(1)
+
                             Spacer()
-                            Text(placement.summary)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
 
-                        // 5 Directional Keys: Left, Up, Center, Down, Right
-                        HStack(spacing: 4) {
-                            ForEach([SpatialDirection.left, .up, .center, .down, .right], id: \.self) { dir in
-                                let selected = (placement.direction == dir)
-                                Button {
-                                    if !isManual { state.setSpatialMode(.manual) }
-                                    state.setSpatialDirection(endpointID: ep.id, direction: dir)
-                                } label: {
-                                    VStack(spacing: 1) {
-                                        Image(systemName: dir.symbol)
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                        Text(dir.label)
-                                            .font(.system(size: 9, weight: .medium))
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(selected ? accentColor(for: ep.role).opacity(0.22) : Color.primary.opacity(0.05))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .strokeBorder(selected ? accentColor(for: ep.role) : Color.clear, lineWidth: 1)
-                                    )
-                                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        // Distance: Close | Normal | Far
-                        HStack(spacing: 6) {
-                            Text("Distance")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
                             Picker("", selection: Binding(
                                 get: { placement.distance },
                                 set: { newDist in
-                                    if !isManual { state.setSpatialMode(.manual) }
+                                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
                                     state.setSpatialDistance(endpointID: ep.id, distance: newDist)
                                 }
                             )) {
@@ -469,79 +474,80 @@ public struct MenuBarPopoverView: View {
                             .pickerStyle(.segmented)
                             .labelsHidden()
                             .controlSize(.small)
+                            .frame(width: 165)
                         }
                     }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
                 }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
             }
         }
-        .frame(maxHeight: 350)
     }
 
-    private var spatialDeskPreview: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-                    )
+    private func spatialPlusSlot(direction: SpatialDirection) -> some View {
+        let assigned = state.endpoints.filter {
+            (state.spatialPlacements[$0.id]?.direction ?? .center) == direction
+        }
+        let hasAssigned = !assigned.isEmpty
+        let slotColor: Color = assigned.first.map { accentColor(for: $0.role) } ?? Color.primary
 
-                // Listener badge at bottom center
-                VStack(spacing: 1) {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 10))
-                    Text("You")
-                        .font(.system(size: 8.5, weight: .medium))
-                }
-                .foregroundStyle(.secondary)
-                .position(x: w * 0.5, y: h - 14)
-
+        return Menu {
+            if state.endpoints.isEmpty {
+                Text("No audio sources detected")
+            } else {
                 ForEach(state.endpoints) { ep in
-                    let p = state.spatialPlacements[ep.id] ?? .default
-                    let pt = deskPoint(for: p, width: w, height: h)
-                    HStack(spacing: 3) {
-                        Image(systemName: ep.role.defaultSymbol)
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(shortLabel(ep.name))
-                            .font(.system(size: 9, weight: .semibold))
-                            .lineLimit(1)
+                    let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
+                    Button {
+                        if state.spatialMode != .manual {
+                            state.setSpatialMode(.manual)
+                        }
+                        state.setSpatialDirection(endpointID: ep.id, direction: direction)
+                    } label: {
+                        HStack {
+                            Text(ep.name)
+                            if currentDir == direction {
+                                Image(systemName: "checkmark")
+                            }
+                        }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(accentColor(for: ep.role).opacity(0.22)))
-                    .overlay(Capsule().strokeBorder(accentColor(for: ep.role).opacity(0.7), lineWidth: 0.75))
-                    .position(pt)
                 }
             }
-        }
-        .frame(height: 82)
-    }
+        } label: {
+            VStack(spacing: 3) {
+                HStack(spacing: 3) {
+                    Image(systemName: direction.symbol)
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(direction.label)
+                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
 
-    private func deskPoint(for placement: SpatialPlacement, width: CGFloat, height: CGFloat) -> CGPoint {
-        let baseX: CGFloat
-        switch placement.direction {
-        case .left:   baseX = width * 0.22
-        case .right:  baseX = width * 0.78
-        case .center, .up, .down: baseX = width * 0.50
+                if hasAssigned {
+                    Text(assigned.map { shortLabel($0.name) }.joined(separator: " + "))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                } else {
+                    Text("Assign…")
+                        .font(.system(size: 9, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 96, height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(hasAssigned ? slotColor.opacity(0.18) : Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(hasAssigned ? slotColor.opacity(0.75) : Color.primary.opacity(0.10), lineWidth: 1)
+            )
         }
-
-        var baseY: CGFloat
-        switch placement.distance {
-        case .far:    baseY = 16
-        case .normal: baseY = height * 0.42
-        case .close:  baseY = height * 0.62
-        }
-        if placement.direction == .up {
-            baseY = max(14, baseY - 12)
-        } else if placement.direction == .down {
-            baseY = min(height - 32, baseY + 12)
-        }
-        return CGPoint(x: baseX, y: baseY)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     private func shortLabel(_ name: String) -> String {
