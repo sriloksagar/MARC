@@ -25,6 +25,8 @@ jobs:
           cp Resources/Info.plist build/MARC.app/Contents/Info.plist
           cp Resources/AppIcon.icns build/MARC.app/Contents/Resources/AppIcon.icns
           cp Resources/IconAssets/MARC-MenuBar*.png build/MARC.app/Contents/Resources/
+          mkdir -p build/MARC.app/Contents/Resources/Fonts
+          cp -R Resources/Fonts/* build/MARC.app/Contents/Resources/Fonts/
           printf "APPL????" > build/MARC.app/Contents/PkgInfo
           xattr -cr build/MARC.app
           codesign --force --deep --sign - build/MARC.app

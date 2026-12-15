@@ -65,7 +65,8 @@ public struct MenuBarPopoverView: View {
                 Spacer()
 
                 Text("MARC")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.custom("Montserrat-BoldItalic", size: 15.5))
+                    .padding(.trailing, 2)
                     .fixedSize()
             }
 

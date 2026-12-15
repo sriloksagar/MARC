@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import CoreText
 import MARCCore
 
 @main
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        registerBundledFonts()
 
         appState = AppState()
         HotkeyManager.shared.configure(appState: appState)
@@ -31,6 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupStatusItem()
         setupPopover()
         observeStateForMenuBarIcon()
+    }
+
+    private func registerBundledFonts() {
+        guard let fontsDir = Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
+              let items = try? FileManager.default.contentsOfDirectory(at: fontsDir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in items where ["ttf", "otf"].contains(url.pathExtension.lowercased()) {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }
 
     private func setupStatusItem() {
