@@ -216,6 +216,28 @@ public struct MenuBarPopoverView: View {
                 .padding(.horizontal, 4)
             }
 
+            if !state.isMultiOutputActive && state.endpoints.count >= 2 {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.wave.2.bubble.left.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text("Multi-Output is not active. Route to all \(state.endpoints.count) speakers?")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Route") {
+                        state.routeToMultiOutput()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.10))
+                )
+            }
+
             if state.magicKeysEnabled && !state.mediaKeyTapActive {
                 HStack(spacing: 8) {
                     Image(systemName: "keyboard.badge.ellipsis")

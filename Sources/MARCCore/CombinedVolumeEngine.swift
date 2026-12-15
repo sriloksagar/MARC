@@ -80,10 +80,44 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         )
     }
 
+    /// Ensures a Multi-Output aggregate device exists when 2+ permitted outputs are connected.
+    /// Leaves any existing user-created Multi-Output Device intact; otherwise creates/updates "MARC Multi-Output".
+    @discardableResult
+    public func ensureMultiOutputDevice(switchToIt: Bool = true, forceSwitch: Bool = false) -> AudioDeviceID? {
+        let cfg = VolumeStateStore.load()
+        let disc = discovery.detectOutputs(probeDDC: false, config: cfg)
+        let permitted = disc.permittedEndpoints
+        guard permitted.count >= 2 else { return nil }
+
+        let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
+        let isOnHeadphones = disc.excludedEndpoints.contains(where: { $0.coreAudioID == defaultID })
+
+        let allDevices = coreAudio.allOutputDevices()
+        // If user already created their own Audio MIDI Setup Multi-Output, keep it and don't duplicate
+        if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
+            if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != userMulti.id {
+                coreAudio.setDefaultOutputDevice(userMulti.id)
+            }
+            return userMulti.id
+        }
+
+        // Otherwise create or update "MARC Multi-Output" with all permitted speakers
+        let subUIDs = permitted.map { $0.id }
+        let primaryUID = permitted.first(where: { $0.role == .nearFieldCenter })?.id ?? permitted[0].id
+        guard let marcMultiID = coreAudio.createOrUpdateMARCMultiOutput(subdeviceUIDs: subUIDs, primaryUID: primaryUID) else {
+            return nil
+        }
+        if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != marcMultiID {
+            coreAudio.setDefaultOutputDevice(marcMultiID)
+        }
+        return marcMultiID
+    }
+
     /// Recomputes preset ratios for Flat, Stereo-Mix, and Voice across currently detected endpoints,
-    /// then applies the active profile if in a preset mode (or refreshes custom levels in Custom mode).
+    /// ensures a Multi-Output Device exists for 2+ speakers, and applies the active profile.
     @discardableResult
     public func recalibrateFromDetection(syncDDC: Bool = true) -> MultiVolumeSnapshot {
+        _ = ensureMultiOutputDevice(switchToIt: true, forceSwitch: false)
         var cfg = VolumeStateStore.load()
         let disc = discovery.detectOutputs(probeDDC: true, config: cfg)
         let controllable = activeEndpoints(from: disc.permittedEndpoints)

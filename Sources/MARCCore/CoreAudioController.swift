@@ -111,10 +111,52 @@ public final class CoreAudioController: @unchecked Sendable {
         return devices.first(where: { !$0.isAggregate && $0.hasVolume })
     }
 
+    public static let marcMultiOutputUID = "com.srilok.marc.multioutput"
+
     public func findMultiOutputDevice() -> AudioDeviceInfo? {
         let devices = allOutputDevices()
         return devices.first(where: { $0.isAggregate && $0.uid.contains("StackedOutput") })
+            ?? devices.first(where: { $0.isAggregate && $0.uid == Self.marcMultiOutputUID })
             ?? devices.first(where: { $0.isAggregate })
+    }
+
+    @discardableResult
+    public func createOrUpdateMARCMultiOutput(subdeviceUIDs: [String], primaryUID: String) -> AudioDeviceID? {
+        guard subdeviceUIDs.count >= 2 else { return nil }
+
+        // If MARC's own aggregate device exists, recreate it cleanly so subdevice list matches
+        if let existing = allOutputDevices().first(where: { $0.uid == Self.marcMultiOutputUID }) {
+            let currentSubUIDs = Set(existing.subdeviceIDs.compactMap { subID in
+                getStringProperty(subID, selector: kAudioDevicePropertyDeviceUID)
+            })
+            if currentSubUIDs == Set(subdeviceUIDs) {
+                return existing.id
+            }
+            _ = AudioHardwareDestroyAggregateDevice(existing.id)
+        }
+
+        let subdevices: [[String: Any]] = subdeviceUIDs.map { uid in
+            [
+                kAudioSubDeviceUIDKey: uid,
+                kAudioSubDeviceDriftCompensationKey: (uid != primaryUID) ? 1 : 0
+            ]
+        }
+
+        let description: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "MARC Multi-Output",
+            kAudioAggregateDeviceUIDKey: Self.marcMultiOutputUID,
+            kAudioAggregateDeviceIsPrivateKey: 0,
+            kAudioAggregateDeviceIsStackedKey: 1,
+            kAudioAggregateDeviceMainSubDeviceKey: primaryUID,
+            kAudioAggregateDeviceSubDeviceListKey: subdevices
+        ]
+
+        var newDeviceID: AudioDeviceID = 0
+        let status = AudioHardwareCreateAggregateDevice(description as CFDictionary, &newDeviceID)
+        guard status == noErr, newDeviceID != 0 else {
+            return nil
+        }
+        return newDeviceID
     }
 
     // MARK: - Volume & Mute Control

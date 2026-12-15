@@ -84,7 +84,7 @@ public final class AppState: ObservableObject {
         loadPreferences()
         setupCoreAudioCallbacks()
         setupDistributedNotifications()
-        refreshAll(probeDDC: true)
+        ensureMultiOutputThenRefresh()
         checkAccessibility()
         refreshLaunchAtLogin()
     }
@@ -128,6 +128,38 @@ public final class AppState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.isDetecting = false
+                self.applySnapshot(snap, preserveDDC: false)
+            }
+        }
+    }
+
+    private func ensureMultiOutputThenRefresh() {
+        let eng = engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // On first launch, only auto-create/switch if no Multi-Output exists yet and user isn't on headphones
+            let existingMulti = eng.coreAudio.findMultiOutputDevice()
+            if existingMulti == nil {
+                _ = eng.ensureMultiOutputDevice(switchToIt: true, forceSwitch: false)
+            }
+            let snap = eng.detectAndReadSnapshot(probeDDC: true)
+            Task { @MainActor in
+                guard let self else { return }
+                self.outputDevices = eng.coreAudio.allOutputDevices()
+                self.defaultOutputID = eng.coreAudio.defaultOutputDeviceID() ?? 0
+                self.applySnapshot(snap, preserveDDC: false)
+            }
+        }
+    }
+
+    public func routeToMultiOutput() {
+        let eng = engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = eng.ensureMultiOutputDevice(switchToIt: true, forceSwitch: true)
+            let snap = eng.detectAndReadSnapshot(probeDDC: true)
+            Task { @MainActor in
+                guard let self else { return }
+                self.outputDevices = eng.coreAudio.allOutputDevices()
+                self.defaultOutputID = eng.coreAudio.defaultOutputDeviceID() ?? 0
                 self.applySnapshot(snap, preserveDDC: false)
             }
         }
