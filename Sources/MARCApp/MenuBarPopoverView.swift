@@ -490,64 +490,74 @@ public struct MenuBarPopoverView: View {
         }
         let hasAssigned = !assigned.isEmpty
         let slotColor: Color = assigned.first.map { accentColor(for: $0.role) } ?? Color.primary
+        let boxText = hasAssigned
+            ? assigned.map { shortLabel($0.name) }.joined(separator: ", ")
+            : "None"
 
-        return Menu {
-            if state.endpoints.isEmpty {
-                Text("No audio sources detected")
-            } else {
-                ForEach(state.endpoints) { ep in
-                    let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
+        return VStack(spacing: 4) {
+            Text(direction.label)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(hasAssigned ? .primary : .secondary)
+
+            Menu {
+                if direction != .center && hasAssigned {
                     Button {
-                        if state.spatialMode != .manual {
-                            state.setSpatialMode(.manual)
+                        if state.spatialMode != .manual { state.setSpatialMode(.manual) }
+                        for ep in assigned {
+                            state.setSpatialDirection(endpointID: ep.id, direction: .center)
                         }
-                        state.setSpatialDirection(endpointID: ep.id, direction: direction)
                     } label: {
-                        HStack {
-                            Text(ep.name)
-                            if currentDir == direction {
-                                Image(systemName: "checkmark")
+                        Text("None")
+                    }
+                    Divider()
+                }
+
+                if state.endpoints.isEmpty {
+                    Text("No audio sources detected")
+                } else {
+                    ForEach(state.endpoints) { ep in
+                        let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
+                        Button {
+                            if state.spatialMode != .manual {
+                                state.setSpatialMode(.manual)
+                            }
+                            state.setSpatialDirection(endpointID: ep.id, direction: direction)
+                        } label: {
+                            HStack {
+                                Text(ep.name)
+                                if currentDir == direction {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
                 }
-            }
-        } label: {
-            VStack(spacing: 3) {
-                HStack(spacing: 3) {
-                    Image(systemName: direction.symbol)
-                        .font(.system(size: 9.5, weight: .bold))
-                    Text(direction.label)
-                        .font(.system(size: 10, weight: .semibold))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-
-                if hasAssigned {
-                    Text(assigned.map { shortLabel($0.name) }.joined(separator: " + "))
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.primary)
+            } label: {
+                HStack(spacing: 4) {
+                    Text(boxText)
+                        .font(.system(size: 10, weight: hasAssigned ? .semibold : .regular))
+                        .foregroundStyle(hasAssigned ? .primary : .secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                } else {
-                    Text("Assign…")
-                        .font(.system(size: 9, weight: .regular))
-                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 8)
+                .frame(width: 96, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hasAssigned ? slotColor.opacity(0.18) : Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(hasAssigned ? slotColor.opacity(0.75) : Color.primary.opacity(0.14), lineWidth: 0.9)
+                )
             }
-            .frame(width: 96, height: 42)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(hasAssigned ? slotColor.opacity(0.18) : Color.primary.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(hasAssigned ? slotColor.opacity(0.75) : Color.primary.opacity(0.10), lineWidth: 1)
-            )
+            .menuStyle(.borderlessButton)
+            .fixedSize()
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 
     private func shortLabel(_ name: String) -> String {
