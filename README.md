@@ -34,10 +34,12 @@ When you combine your built-in Mac speakers and an external monitor (such as a *
   - **Combined** master volume bar + mute toggle
   - **Mac mini / Built-in Speakers** independent bar (CoreAudio)
   - **External Display (BenQ MA270U)** independent bar (coalesced DDC/CI over `IOAVService`)
-  - **3 Sound Profiles**:
-    - **Flat** — Equal `%` across Mac & Display (`1:1`)
-    - **Stereo-Mix** — Mac `75%` • BenQ `40%` (scales proportionally)
-    - **Voice** — Mac `80%` • BenQ `20%` (centered vocal clarity)
+  - **4 Sound Profiles**:
+    - **Flat** — Equal `%` across active permitted outputs (`1:1`)
+    - **Stereo-Mix** — Mac `75%` • Display `45%` (balanced stereo fullness, scales proportionally)
+    - **Voice** — Mac `80%` • Display `20%` (centered vocal clarity)
+    - **Custom** — Unlocks individual device sliders & mute buttons (locked in preset modes to prevent drift)
+  - **"Detect Audio Outputs"**: Scans CoreAudio, `IOBluetooth`, and Apple Silicon DDC/CI (`VCP 0x62` / `0x8D`) on demand, excludes headphones (`3.5mm`, Bluetooth, USB headsets) while allowing manual overrides, and recalibrates profile ratios for your connected speakers
   - Active audio output switcher & on-screen translucent Volume HUD
 - **2-Key Global Shortcuts** (work immediately, no Accessibility permission required, fully customizable):
   - **Combined**: `⌃=` (Up) · `⌃-` (Down) · `⌃0` (Mute)
@@ -90,11 +92,14 @@ To package a `.dmg` locally after building:
 ## CLI Usage
 
 ```bash
+marc list
+marc detect
 marc status
-marc mode stereo-mix      # flat | stereo-mix | voice
+marc mode stereo-mix      # flat | stereo-mix | voice | custom
 marc combined up 10
 marc mac set 75
 marc desktop down 5
+marc device "BenQ" 45
 marc combined toggle-mute
 ```
 

@@ -4,30 +4,28 @@ public enum BalanceMode: String, Codable, CaseIterable, Sendable {
     case flat
     case stereoMix
     case voice
+    case custom
 
     public var label: String {
         switch self {
         case .flat: return "Flat"
         case .stereoMix: return "Stereo-Mix"
         case .voice: return "Voice"
+        case .custom: return "Custom"
         }
     }
 
     public var description: String {
         switch self {
-        case .flat: return "Equal % on Mac & BenQ"
-        case .stereoMix: return "Mac 75% • BenQ 40%"
-        case .voice: return "Mac 80% • BenQ 20%"
+        case .flat: return "Equal % across outputs"
+        case .stereoMix: return "Stereo fullness (75% / 45%)"
+        case .voice: return "Vocal clarity (80% / 20%)"
+        case .custom: return "Individual sliders unlocked"
         }
     }
 
-    /// Default target levels (Mac, BenQ) for preset profiles.
-    public var presetLevels: (mac: Double, desktop: Double)? {
-        switch self {
-        case .flat: return nil
-        case .stereoMix: return (0.75, 0.40)
-        case .voice: return (0.80, 0.20)
-        }
+    public var allowsIndividualControl: Bool {
+        self == .custom
     }
 
     public init(from decoder: Decoder) throws {
@@ -35,7 +33,8 @@ public enum BalanceMode: String, Codable, CaseIterable, Sendable {
         switch raw.lowercased() {
         case "flat", "matchpercent", "match": self = .flat
         case "stereomix", "stereo-mix", "stereobass", "stereo-bass", "keepbalance", "keep": self = .stereoMix
-        case "voice": self = .voice
+        case "voice", "vocal", "speech": self = .voice
+        case "custom": self = .custom
         default: self = .stereoMix
         }
     }
@@ -44,15 +43,71 @@ public enum BalanceMode: String, Codable, CaseIterable, Sendable {
 public struct SharedVolumeConfig: Codable, Equatable, Sendable {
     public var balanceMode: BalanceMode
     public var anchorMaster: Double
-    public var anchorMac: Double
-    public var anchorDesktop: Double
+    public var anchorLevels: [String: Double]
+    public var customLevels: [String: Double]
+    public var forceIncludedIDs: Set<String>
+    public var forceExcludedIDs: Set<String>
 
     public static let `default` = SharedVolumeConfig(
         balanceMode: .stereoMix,
-        anchorMaster: 0.575,
-        anchorMac: 0.75,
-        anchorDesktop: 0.40
+        anchorMaster: 0.60,
+        anchorLevels: [:],
+        customLevels: [:],
+        forceIncludedIDs: [],
+        forceExcludedIDs: []
     )
+
+    public init(
+        balanceMode: BalanceMode = .stereoMix,
+        anchorMaster: Double = 0.60,
+        anchorLevels: [String: Double] = [:],
+        customLevels: [String: Double] = [:],
+        forceIncludedIDs: Set<String> = [],
+        forceExcludedIDs: Set<String> = []
+    ) {
+        self.balanceMode = balanceMode
+        self.anchorMaster = anchorMaster
+        self.anchorLevels = anchorLevels
+        self.customLevels = customLevels
+        self.forceIncludedIDs = forceIncludedIDs
+        self.forceExcludedIDs = forceExcludedIDs
+    }
+
+    // Backwards-compatible decoding for v1 config.json
+    private enum CodingKeys: String, CodingKey {
+        case balanceMode, anchorMaster, anchorLevels, customLevels, forceIncludedIDs, forceExcludedIDs
+        case anchorMac, anchorDesktop
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        balanceMode = (try? c.decode(BalanceMode.self, forKey: .balanceMode)) ?? .stereoMix
+        anchorMaster = (try? c.decode(Double.self, forKey: .anchorMaster)) ?? 0.60
+        anchorLevels = (try? c.decode([String: Double].self, forKey: .anchorLevels)) ?? [:]
+        customLevels = (try? c.decode([String: Double].self, forKey: .customLevels)) ?? [:]
+        forceIncludedIDs = (try? c.decode(Set<String>.self, forKey: .forceIncludedIDs)) ?? []
+        forceExcludedIDs = (try? c.decode(Set<String>.self, forKey: .forceExcludedIDs)) ?? []
+
+        // Migrate v1 anchors if present
+        if anchorLevels.isEmpty {
+            if let mac = try? c.decode(Double.self, forKey: .anchorMac) {
+                anchorLevels["BuiltInSpeakerDevice"] = mac
+            }
+            if let desk = try? c.decode(Double.self, forKey: .anchorDesktop) {
+                anchorLevels["__legacy_desktop__"] = desk
+            }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(balanceMode, forKey: .balanceMode)
+        try c.encode(anchorMaster, forKey: .anchorMaster)
+        try c.encode(anchorLevels, forKey: .anchorLevels)
+        try c.encode(customLevels, forKey: .customLevels)
+        try c.encode(forceIncludedIDs, forKey: .forceIncludedIDs)
+        try c.encode(forceExcludedIDs, forKey: .forceExcludedIDs)
+    }
 }
 
 public enum VolumeStateStore {

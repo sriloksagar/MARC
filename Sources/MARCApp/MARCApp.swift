@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func refreshAction() {
-        appState.refreshAll(includeDDC: true)
+        appState.refreshAll(probeDDC: true)
     }
 
     @objc private func toggleMuteAction() {

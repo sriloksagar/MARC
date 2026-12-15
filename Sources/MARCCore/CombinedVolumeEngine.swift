@@ -4,95 +4,200 @@ import CoreAudio
 public struct MultiVolumeSnapshot: Codable, Equatable, Sendable {
     public let combinedVolume: Double
     public let combinedMuted: Bool
-    public let macName: String
-    public let macAvailable: Bool
-    public let macVolume: Double
-    public let macMuted: Bool
-    public let desktopName: String
-    public let desktopAvailable: Bool
-    public let desktopVolume: Double
-    public let desktopRawVolume: Int
-    public let desktopMaxVolume: Int
-    public let desktopMuted: Bool
+    public let endpoints: [AudioEndpoint]
+    public let excludedEndpoints: [AudioEndpoint]
     public let activeOutputName: String
     public let isMultiOutputActive: Bool
     public let balanceMode: BalanceMode
+    public let discoverySummary: String
+
+    // Legacy convenience properties for CLI / HUD / quick inspection
+    public var macEndpoint: AudioEndpoint? {
+        endpoints.first(where: { $0.role == .nearFieldCenter }) ?? endpoints.first
+    }
+
+    public var desktopEndpoint: AudioEndpoint? {
+        endpoints.first(where: { $0.role == .displayStereo })
+    }
 }
 
 public final class CombinedVolumeEngine: @unchecked Sendable {
     public let coreAudio: CoreAudioController
-    public let benq: BenQDisplayController
+    public let ddcManager: DDCDisplayManager
+    public let discovery: DeviceDiscoveryEngine
 
     public init(
         coreAudio: CoreAudioController = CoreAudioController(),
-        benq: BenQDisplayController = BenQDisplayController()
+        ddcManager: DDCDisplayManager = DDCDisplayManager()
     ) {
         self.coreAudio = coreAudio
-        self.benq = benq
+        self.ddcManager = ddcManager
+        self.discovery = DeviceDiscoveryEngine(coreAudio: coreAudio, ddcManager: ddcManager)
     }
 
-    public func readSnapshot(includeDDC: Bool = true) -> MultiVolumeSnapshot {
-        let cfg = VolumeStateStore.load()
-        let macDev = coreAudio.findMacSpeakerDevice()
-        let macVol = macDev.flatMap { coreAudio.getVolume(deviceID: $0.id) } ?? 0.0
-        let macMuted = macDev.flatMap { coreAudio.getMute(deviceID: $0.id) } ?? false
+    // MARK: - Discovery & Snapshot
 
-        let ddcState = includeDDC ? benq.readState() : .disconnected
-        let deskVol = ddcState.connected ? ddcState.normalizedVolume : 0.0
-        let deskMuted = ddcState.connected ? ddcState.isMuted : false
+    public func detectAndReadSnapshot(probeDDC: Bool = true) -> MultiVolumeSnapshot {
+        var cfg = VolumeStateStore.load()
+        let disc = discovery.detectOutputs(probeDDC: probeDDC, config: cfg)
 
-        let combinedVol: Double
-        if macDev != nil && ddcState.connected {
-            combinedVol = computeCombinedFromDevices(mac: macVol, desktop: deskVol, config: cfg)
-        } else if macDev != nil {
-            combinedVol = macVol
-        } else {
-            combinedVol = deskVol
+        // Ensure every controllable endpoint has anchor/custom entries initialized cleanly
+        let controllable = disc.permittedEndpoints.filter { $0.isControllable }
+        if !controllable.isEmpty {
+            var changed = false
+            for ep in controllable {
+                if cfg.customLevels[ep.id] == nil {
+                    cfg.customLevels[ep.id] = ep.volume
+                    changed = true
+                }
+                if cfg.anchorLevels[ep.id] == nil {
+                    cfg.anchorLevels[ep.id] = computeTargetLevel(for: ep, mode: cfg.balanceMode, allEndpoints: controllable, config: cfg)
+                    changed = true
+                }
+            }
+            if changed {
+                let vals = controllable.compactMap { cfg.anchorLevels[$0.id] }
+                if !vals.isEmpty {
+                    cfg.anchorMaster = clampMaster(vals.reduce(0, +) / Double(vals.count))
+                }
+                VolumeStateStore.save(cfg)
+            }
         }
 
-        let combinedMuted: Bool
-        if macDev != nil && ddcState.connected {
-            combinedMuted = macMuted && deskMuted
-        } else if macDev != nil {
-            combinedMuted = macMuted
-        } else {
-            combinedMuted = deskMuted
-        }
-
-        let defaultID = coreAudio.defaultOutputDeviceID()
-        let allOut = coreAudio.allOutputDevices()
-        let activeOut = allOut.first(where: { $0.id == defaultID })
-        let activeName = activeOut?.name ?? "Unknown Output"
-        let isMulti = activeOut?.isAggregate ?? false
+        let combinedVol = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
+        let controllableActive = activeEndpoints(from: disc.permittedEndpoints)
+        let combinedMuted = !controllableActive.isEmpty && controllableActive.allSatisfy { $0.isMuted }
 
         return MultiVolumeSnapshot(
             combinedVolume: combinedVol,
             combinedMuted: combinedMuted,
-            macName: macDev?.name ?? "Mac mini Speakers",
-            macAvailable: macDev != nil,
-            macVolume: macVol,
-            macMuted: macMuted,
-            desktopName: ddcState.displayName,
-            desktopAvailable: ddcState.connected,
-            desktopVolume: deskVol,
-            desktopRawVolume: ddcState.rawVolume,
-            desktopMaxVolume: ddcState.maxVolume,
-            desktopMuted: deskMuted,
-            activeOutputName: activeName,
-            isMultiOutputActive: isMulti,
-            balanceMode: cfg.balanceMode
+            endpoints: disc.permittedEndpoints,
+            excludedEndpoints: disc.excludedEndpoints,
+            activeOutputName: disc.activeOutputName,
+            isMultiOutputActive: disc.isMultiOutputActive,
+            balanceMode: cfg.balanceMode,
+            discoverySummary: disc.summary
         )
     }
 
-    public func refreshAnchorsFromCurrentHardware() {
+    /// Recomputes preset ratios for Flat, Stereo-Mix, and Voice across currently detected endpoints,
+    /// then applies the active profile if in a preset mode (or refreshes custom levels in Custom mode).
+    @discardableResult
+    public func recalibrateFromDetection(syncDDC: Bool = true) -> MultiVolumeSnapshot {
         var cfg = VolumeStateStore.load()
-        let snap = readSnapshot(includeDDC: true)
-        guard snap.macAvailable || snap.desktopAvailable else { return }
-        cfg.anchorMac = snap.macVolume
-        cfg.anchorDesktop = snap.desktopVolume
-        let avg = (snap.macVolume + snap.desktopVolume) * 0.5
-        cfg.anchorMaster = min(max(avg, 0.05), 0.95)
-        VolumeStateStore.save(cfg)
+        let disc = discovery.detectOutputs(probeDDC: true, config: cfg)
+        let controllable = activeEndpoints(from: disc.permittedEndpoints)
+
+        // Populate customLevels for newly discovered devices without overwriting existing custom levels
+        for ep in controllable where cfg.customLevels[ep.id] == nil {
+            cfg.customLevels[ep.id] = ep.volume
+        }
+
+        let currentCombined = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
+        let computed = computePresetLevels(for: cfg.balanceMode, endpoints: controllable, fallbackLevel: currentCombined, config: cfg)
+        if !computed.isEmpty {
+            for (id, lvl) in computed {
+                cfg.anchorLevels[id] = lvl
+            }
+            cfg.anchorMaster = clampMaster(computed.values.reduce(0, +) / Double(computed.count))
+            VolumeStateStore.save(cfg)
+        }
+
+        // If currently on a preset mode (not Custom), apply the newly computed ratios to hardware
+        if cfg.balanceMode != .custom {
+            for ep in controllable {
+                if let target = computed[ep.id] {
+                    writeEndpointVolume(ep, volume: target, syncDDC: syncDDC)
+                }
+            }
+            return detectAndReadSnapshot(probeDDC: true)
+        }
+
+        let combinedVol = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
+        let combinedMuted = !controllable.isEmpty && controllable.allSatisfy { $0.isMuted }
+        return MultiVolumeSnapshot(
+            combinedVolume: combinedVol,
+            combinedMuted: combinedMuted,
+            endpoints: disc.permittedEndpoints,
+            excludedEndpoints: disc.excludedEndpoints,
+            activeOutputName: disc.activeOutputName,
+            isMultiOutputActive: disc.isMultiOutputActive,
+            balanceMode: cfg.balanceMode,
+            discoverySummary: disc.summary
+        )
+    }
+
+    // MARK: - Role-Based Mix Ratios
+
+    public func computePresetLevels(
+        for mode: BalanceMode,
+        endpoints: [AudioEndpoint],
+        fallbackLevel: Double,
+        config: SharedVolumeConfig
+    ) -> [String: Double] {
+        let controllable = endpoints.filter { $0.isControllable }
+        guard !controllable.isEmpty else { return [:] }
+
+        var result: [String: Double] = [:]
+        for ep in controllable {
+            result[ep.id] = computeTargetLevel(for: ep, mode: mode, allEndpoints: controllable, fallbackLevel: fallbackLevel, config: config)
+        }
+        return result
+    }
+
+    private func computeTargetLevel(
+        for ep: AudioEndpoint,
+        mode: BalanceMode,
+        allEndpoints: [AudioEndpoint],
+        fallbackLevel: Double = 0.60,
+        config: SharedVolumeConfig
+    ) -> Double {
+        let hasExternalFullRange = allEndpoints.contains { $0.role == .externalFullRange }
+        let hasBuiltInCenter = allEndpoints.contains { $0.role == .nearFieldCenter }
+
+        switch mode {
+        case .flat:
+            return clamp01(fallbackLevel)
+
+        case .stereoMix:
+            // Tailored Stereo-Mix: 75% primary/Mac, 45% Display (or 75% external full-range, 45% display, 30% built-in)
+            if hasExternalFullRange {
+                switch ep.role {
+                case .externalFullRange: return 0.75
+                case .displayStereo:     return 0.45
+                case .bluetoothSpeaker:  return 0.55
+                case .nearFieldCenter:   return 0.30
+                }
+            } else {
+                switch ep.role {
+                case .nearFieldCenter:   return 0.75
+                case .displayStereo:     return 0.45
+                case .bluetoothSpeaker:  return 0.55
+                case .externalFullRange: return 0.75
+                }
+            }
+
+        case .voice:
+            if hasBuiltInCenter {
+                switch ep.role {
+                case .nearFieldCenter:   return 0.80
+                case .displayStereo:     return 0.20
+                case .externalFullRange: return 0.25
+                case .bluetoothSpeaker:  return 0.20
+                }
+            } else if hasExternalFullRange {
+                let firstExtID = allEndpoints.first(where: { $0.role == .externalFullRange })?.id
+                if ep.id == firstExtID {
+                    return 0.80
+                }
+                return 0.25
+            } else {
+                return 0.65
+            }
+
+        case .custom:
+            return clamp01(config.customLevels[ep.id] ?? ep.volume)
+        }
     }
 
     // MARK: - Mapping Math
@@ -102,12 +207,8 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let aM = clamp01(anchorMaster)
         let aD = clamp01(anchorDevice)
 
-        if aM <= 0.001 {
-            return m
-        }
-        if aM >= 0.999 {
-            return m * aD
-        }
+        if aM <= 0.001 { return m }
+        if aM >= 0.999 { return m * aD }
         if m <= aM {
             return clamp01(aD * (m / aM))
         } else {
@@ -115,15 +216,23 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
     }
 
-    public func computeCombinedFromDevices(mac: Double, desktop: Double, config: SharedVolumeConfig) -> Double {
+    public func computeCombined(endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> Double {
+        let active = activeEndpoints(from: endpoints)
+        guard !active.isEmpty else { return 0.0 }
+
         if config.balanceMode == .flat {
-            return clamp01((mac + desktop) * 0.5)
+            let sum = active.reduce(0.0) { $0 + $1.volume }
+            return clamp01(sum / Double(active.count))
         }
-        // Inverse of piecewise linear mapping when both are near anchor, fallback to average
+
         let aM = clamp01(config.anchorMaster)
-        let macEst = inverseMap(device: mac, anchorMaster: aM, anchorDevice: config.anchorMac)
-        let deskEst = inverseMap(device: desktop, anchorMaster: aM, anchorDevice: config.anchorDesktop)
-        return clamp01((macEst + deskEst) * 0.5)
+        var estimates: [Double] = []
+        for ep in active {
+            let anchorD = config.anchorLevels[ep.id] ?? ep.volume
+            estimates.append(inverseMap(device: ep.volume, anchorMaster: aM, anchorDevice: anchorD))
+        }
+        let sum = estimates.reduce(0.0, +)
+        return clamp01(sum / Double(estimates.count))
     }
 
     private func inverseMap(device: Double, anchorMaster: Double, anchorDevice: Double) -> Double {
@@ -139,150 +248,163 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: - Combined Actions
+    // MARK: - Combined & Mode Controls
 
     @discardableResult
     public func setCombinedVolume(
         _ target: Double,
-        cachedSnapshot: MultiVolumeSnapshot? = nil,
+        endpoints: [AudioEndpoint],
         syncDDC: Bool = false
-    ) -> (mac: Double, desktop: Double) {
+    ) -> [String: Double] {
         let m = clamp01(target)
         let cfg = VolumeStateStore.load()
+        let active = activeEndpoints(from: endpoints)
+        var applied: [String: Double] = [:]
 
-        let macTarget: Double
-        let deskTarget: Double
-        switch cfg.balanceMode {
-        case .flat:
-            macTarget = m
-            deskTarget = m
-        case .stereoMix, .voice:
-            macTarget = mapMasterToDevice(master: m, anchorMaster: cfg.anchorMaster, anchorDevice: cfg.anchorMac)
-            deskTarget = mapMasterToDevice(master: m, anchorMaster: cfg.anchorMaster, anchorDevice: cfg.anchorDesktop)
-        }
-
-        if let macDev = coreAudio.findMacSpeakerDevice() {
-            coreAudio.setVolume(deviceID: macDev.id, volume: macTarget)
-            if m > 0.001 && (cachedSnapshot?.macMuted ?? coreAudio.getMute(deviceID: macDev.id) ?? false) {
-                coreAudio.setMute(deviceID: macDev.id, muted: false)
+        for ep in active {
+            let devTarget: Double
+            if cfg.balanceMode == .flat {
+                devTarget = m
+            } else {
+                let anchorD = cfg.anchorLevels[ep.id] ?? ep.volume
+                devTarget = mapMasterToDevice(master: m, anchorMaster: cfg.anchorMaster, anchorDevice: anchorD)
+            }
+            applied[ep.id] = devTarget
+            writeEndpointVolume(ep, volume: devTarget, syncDDC: syncDDC)
+            if m > 0.001 && ep.isMuted {
+                writeEndpointMute(ep, muted: false, syncDDC: syncDDC)
             }
         }
-
-        if syncDDC {
-            benq.setVolumeSync(deskTarget)
-        } else {
-            benq.scheduleVolume(deskTarget)
-            if m > 0.001 && (cachedSnapshot?.desktopMuted ?? false) {
-                benq.scheduleMute(false)
-            }
-        }
-
-        return (macTarget, deskTarget)
+        return applied
     }
 
-    public func setCombinedMute(_ muted: Bool, syncDDC: Bool = false) {
-        if let macDev = coreAudio.findMacSpeakerDevice() {
-            coreAudio.setMute(deviceID: macDev.id, muted: muted)
-        }
-        if syncDDC {
-            benq.setMuteSync(muted)
-        } else {
-            benq.scheduleMute(muted)
-        }
-    }
-
-    // MARK: - Individual Device Actions
-
-    public func setMacVolume(_ target: Double, updateAnchor: Bool = true) {
-        let v = clamp01(target)
-        if let macDev = coreAudio.findMacSpeakerDevice() {
-            coreAudio.setVolume(deviceID: macDev.id, volume: v)
-            if v > 0.001, coreAudio.getMute(deviceID: macDev.id) == true {
-                coreAudio.setMute(deviceID: macDev.id, muted: false)
-            }
-        }
-        if updateAnchor {
-            updateAnchors(newMac: v, newDesktop: nil)
-        }
-    }
-
-    public func setMacMute(_ muted: Bool) {
-        if let macDev = coreAudio.findMacSpeakerDevice() {
-            coreAudio.setMute(deviceID: macDev.id, muted: muted)
-        }
-    }
-
-    public func setDesktopVolume(_ target: Double, syncDDC: Bool = false, updateAnchor: Bool = true) {
-        let v = clamp01(target)
-        if syncDDC {
-            benq.setVolumeSync(v)
-        } else {
-            benq.scheduleVolume(v)
-        }
-        if updateAnchor {
-            updateAnchors(newMac: nil, newDesktop: v)
-        }
-    }
-
-    public func setDesktopMute(_ muted: Bool, syncDDC: Bool = false) {
-        if syncDDC {
-            benq.setMuteSync(muted)
-        } else {
-            benq.scheduleMute(muted)
+    public func setCombinedMute(_ muted: Bool, endpoints: [AudioEndpoint], syncDDC: Bool = false) {
+        for ep in activeEndpoints(from: endpoints) {
+            writeEndpointMute(ep, muted: muted, syncDDC: syncDDC)
         }
     }
 
     @discardableResult
     public func applyBalanceMode(
         _ mode: BalanceMode,
+        endpoints: [AudioEndpoint],
         currentCombined: Double,
         syncDDC: Bool = false
-    ) -> (mac: Double, desktop: Double) {
-        let targetMac: Double
-        let targetDesk: Double
-        if let preset = mode.presetLevels {
-            targetMac = preset.mac
-            targetDesk = preset.desktop
-        } else {
-            let level = clamp01(currentCombined)
-            targetMac = level
-            targetDesk = level
-        }
-
+    ) -> [String: Double] {
         var cfg = VolumeStateStore.load()
+        let active = activeEndpoints(from: endpoints)
         cfg.balanceMode = mode
-        cfg.anchorMac = clamp01(targetMac)
-        cfg.anchorDesktop = clamp01(targetDesk)
-        cfg.anchorMaster = min(max((targetMac + targetDesk) * 0.5, 0.05), 0.95)
+
+        let targets = computePresetLevels(for: mode, endpoints: active, fallbackLevel: currentCombined, config: cfg)
+        for (id, val) in targets {
+            cfg.anchorLevels[id] = clamp01(val)
+        }
+        if !targets.isEmpty {
+            cfg.anchorMaster = clampMaster(targets.values.reduce(0, +) / Double(targets.count))
+        }
         VolumeStateStore.save(cfg)
 
-        if let macDev = coreAudio.findMacSpeakerDevice() {
-            coreAudio.setVolume(deviceID: macDev.id, volume: targetMac)
-            if targetMac > 0.001, coreAudio.getMute(deviceID: macDev.id) == true {
-                coreAudio.setMute(deviceID: macDev.id, muted: false)
+        for ep in active {
+            if let val = targets[ep.id] {
+                writeEndpointVolume(ep, volume: val, syncDDC: syncDDC)
+                if val > 0.001 && ep.isMuted {
+                    writeEndpointMute(ep, muted: false, syncDDC: syncDDC)
+                }
             }
         }
-        if syncDDC {
-            benq.setVolumeSync(targetDesk)
-        } else {
-            benq.scheduleVolume(targetDesk)
-            if targetDesk > 0.001 {
-                benq.scheduleMute(false)
-            }
-        }
-        return (targetMac, targetDesk)
+        return targets
     }
 
-    private func updateAnchors(newMac: Double?, newDesktop: Double?) {
+    // MARK: - Individual Endpoint Controls (Custom Mode)
+
+    public func setEndpointVolume(
+        _ ep: AudioEndpoint,
+        volume: Double,
+        allEndpoints: [AudioEndpoint],
+        syncDDC: Bool = false
+    ) {
+        let v = clamp01(volume)
+        writeEndpointVolume(ep, volume: v, syncDDC: syncDDC)
+        if v > 0.001 && ep.isMuted {
+            writeEndpointMute(ep, muted: false, syncDDC: syncDDC)
+        }
+
         var cfg = VolumeStateStore.load()
-        if let m = newMac { cfg.anchorMac = clamp01(m) }
-        if let d = newDesktop { cfg.anchorDesktop = clamp01(d) }
-        let avg = (cfg.anchorMac + cfg.anchorDesktop) * 0.5
-        cfg.anchorMaster = min(max(avg, 0.05), 0.95)
+        cfg.customLevels[ep.id] = v
+        cfg.anchorLevels[ep.id] = v
+        let active = activeEndpoints(from: allEndpoints)
+        for other in active where other.id != ep.id {
+            if cfg.customLevels[other.id] == nil { cfg.customLevels[other.id] = other.volume }
+            if cfg.anchorLevels[other.id] == nil { cfg.anchorLevels[other.id] = other.volume }
+        }
+        let activeVals = active.map { $0.id == ep.id ? v : ($0.volume) }
+        if !activeVals.isEmpty {
+            cfg.anchorMaster = clampMaster(activeVals.reduce(0, +) / Double(activeVals.count))
+        }
         VolumeStateStore.save(cfg)
+    }
+
+    public func setEndpointMute(_ ep: AudioEndpoint, muted: Bool, syncDDC: Bool = false) {
+        writeEndpointMute(ep, muted: muted, syncDDC: syncDDC)
+    }
+
+    public func setEndpointOverride(id: String, include: Bool) {
+        var cfg = VolumeStateStore.load()
+        if include {
+            cfg.forceIncludedIDs.insert(id)
+            cfg.forceExcludedIDs.remove(id)
+        } else {
+            cfg.forceExcludedIDs.insert(id)
+            cfg.forceIncludedIDs.remove(id)
+        }
+        VolumeStateStore.save(cfg)
+    }
+
+    // MARK: - Low-Level Endpoint Dispatch
+
+    private func writeEndpointVolume(_ ep: AudioEndpoint, volume: Double, syncDDC: Bool) {
+        switch ep.controlKind {
+        case .coreAudio:
+            coreAudio.setVolume(deviceID: ep.coreAudioID, volume: volume)
+        case .ddc:
+            guard let key = ep.ddcKey else { return }
+            if syncDDC {
+                ddcManager.setVolumeSync(forKey: key, normalized: volume)
+            } else {
+                ddcManager.scheduleVolume(forKey: key, normalized: volume)
+            }
+        case .unsupported:
+            break
+        }
+    }
+
+    private func writeEndpointMute(_ ep: AudioEndpoint, muted: Bool, syncDDC: Bool) {
+        switch ep.controlKind {
+        case .coreAudio:
+            coreAudio.setMute(deviceID: ep.coreAudioID, muted: muted)
+        case .ddc:
+            guard let key = ep.ddcKey else { return }
+            if syncDDC {
+                ddcManager.setMuteSync(forKey: key, muted: muted)
+            } else {
+                ddcManager.scheduleMute(forKey: key, muted: muted)
+            }
+        case .unsupported:
+            break
+        }
+    }
+
+    private func activeEndpoints(from endpoints: [AudioEndpoint]) -> [AudioEndpoint] {
+        let controllable = endpoints.filter { $0.isControllable }
+        let inMulti = controllable.filter { $0.inActiveMultiOutput }
+        return inMulti.isEmpty ? controllable : inMulti
     }
 
     private func clamp01(_ v: Double) -> Double {
         min(max(v, 0.0), 1.0)
+    }
+
+    private func clampMaster(_ v: Double) -> Double {
+        min(max(v, 0.05), 0.95)
     }
 }

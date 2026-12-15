@@ -24,7 +24,7 @@ public final class CoreAudioController: @unchecked Sendable {
     public var onChange: (() -> Void)?
 
     private var systemListenerInstalled = false
-    private var monitoredDeviceID: AudioDeviceID = 0
+    private var monitoredDeviceIDs: Set<AudioDeviceID> = []
     private let notifyLock = NSLock()
     private var pendingNotifyWorkItem: DispatchWorkItem?
 
@@ -174,7 +174,7 @@ public final class CoreAudioController: @unchecked Sendable {
 
     // MARK: - Listeners (C function pointers, zero block leaks)
 
-    public func startObserving(macDeviceID: AudioDeviceID?) {
+    public func startObserving(deviceIDs: [AudioDeviceID]) {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let sysID = AudioObjectID(kAudioObjectSystemObject)
 
@@ -195,12 +195,12 @@ public final class CoreAudioController: @unchecked Sendable {
             systemListenerInstalled = true
         }
 
-        let targetID = macDeviceID ?? 0
-        guard targetID != monitoredDeviceID else { return }
+        let targetSet = Set(deviceIDs.filter { $0 != 0 })
+        guard targetSet != monitoredDeviceIDs else { return }
 
         removeDeviceListeners(selfPtr: selfPtr)
 
-        if targetID != 0 {
+        for targetID in targetSet {
             var volAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyVolumeScalar,
                 mScope: kAudioObjectPropertyScopeOutput,
@@ -214,7 +214,15 @@ public final class CoreAudioController: @unchecked Sendable {
                 mElement: kAudioObjectPropertyElementMain
             )
             AudioObjectAddPropertyListener(targetID, &muteAddr, coreAudioListenerProc, selfPtr)
-            monitoredDeviceID = targetID
+        }
+        monitoredDeviceIDs = targetSet
+    }
+
+    public func startObserving(macDeviceID: AudioDeviceID?) {
+        if let id = macDeviceID, id != 0 {
+            startObserving(deviceIDs: [id])
+        } else {
+            startObserving(deviceIDs: [])
         }
     }
 
@@ -241,23 +249,25 @@ public final class CoreAudioController: @unchecked Sendable {
     }
 
     private func removeDeviceListeners(selfPtr: UnsafeMutableRawPointer) {
-        guard monitoredDeviceID != 0 else { return }
-        let oldID = monitoredDeviceID
-        monitoredDeviceID = 0
+        guard !monitoredDeviceIDs.isEmpty else { return }
+        let oldIDs = monitoredDeviceIDs
+        monitoredDeviceIDs.removeAll()
 
-        var volAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyVolumeScalar,
-            mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListener(oldID, &volAddr, coreAudioListenerProc, selfPtr)
+        for oldID in oldIDs {
+            var volAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioObjectPropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListener(oldID, &volAddr, coreAudioListenerProc, selfPtr)
 
-        var muteAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListener(oldID, &muteAddr, coreAudioListenerProc, selfPtr)
+            var muteAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioObjectPropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListener(oldID, &muteAddr, coreAudioListenerProc, selfPtr)
+        }
     }
 
     fileprivate func scheduleOnChange() {
@@ -355,6 +365,32 @@ public final class CoreAudioController: @unchecked Sendable {
         var subs = [AudioObjectID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &subs) == noErr else { return [] }
         return subs
+    }
+
+    public func getDataSourceCode(_ id: AudioDeviceID) -> UInt32? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(id, &addr) else { return nil }
+        var val: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &val) == noErr else { return nil }
+        return val
+    }
+
+    public func isJackConnected(_ id: AudioDeviceID) -> Bool? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyJackIsConnected,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(id, &addr) else { return nil }
+        var val: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &val) == noErr else { return nil }
+        return val != 0
     }
 
     private func getStringProperty(_ id: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {

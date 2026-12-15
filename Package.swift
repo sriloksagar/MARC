@@ -18,6 +18,7 @@ let package = Package(
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("IOKit"),
+                .linkedFramework("IOBluetooth"),
                 .linkedFramework("CoreFoundation")
             ]
         ),

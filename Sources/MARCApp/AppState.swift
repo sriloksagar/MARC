@@ -26,24 +26,16 @@ public enum ShortcutActionID: String, CaseIterable, Codable, Identifiable {
         case .macUp: return "Mac mini Up"
         case .macDown: return "Mac mini Down"
         case .macMute: return "Mac mini Mute"
-        case .desktopUp: return "BenQ Up"
-        case .desktopDown: return "BenQ Down"
-        case .desktopMute: return "BenQ Mute"
-        }
-    }
-
-    public var group: String {
-        switch self {
-        case .combinedUp, .combinedDown, .combinedMute: return "Combined"
-        case .macUp, .macDown, .macMute: return "Mac mini"
-        case .desktopUp, .desktopDown, .desktopMute: return "BenQ MA270U"
+        case .desktopUp: return "Display Up"
+        case .desktopDown: return "Display Down"
+        case .desktopMute: return "Display Mute"
         }
     }
 }
 
 public struct KeyCombo: Codable, Equatable {
     public var keyCode: UInt32
-    public var modifiers: UInt32 // Carbon modifier mask
+    public var modifiers: UInt32
 
     public init(keyCode: UInt32, modifiers: UInt32) {
         self.keyCode = keyCode
@@ -53,20 +45,13 @@ public struct KeyCombo: Codable, Equatable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    @Published public var combinedVolume: Double = 0.5
+    @Published public var combinedVolume: Double = 0.60
     @Published public var combinedMuted: Bool = false
 
-    @Published public var macName: String = "Mac mini Speakers"
-    @Published public var macAvailable: Bool = true
-    @Published public var macVolume: Double = 0.75
-    @Published public var macMuted: Bool = false
-
-    @Published public var desktopName: String = "BenQ MA270U"
-    @Published public var desktopAvailable: Bool = false
-    @Published public var desktopVolume: Double = 0.24
-    @Published public var desktopRawVolume: Int = 12
-    @Published public var desktopMaxVolume: Int = 50
-    @Published public var desktopMuted: Bool = false
+    @Published public var endpoints: [AudioEndpoint] = []
+    @Published public var excludedEndpoints: [AudioEndpoint] = []
+    @Published public var discoverySummary: String = ""
+    @Published public var isDetecting: Bool = false
 
     @Published public var activeOutputName: String = "Multi-Output Device"
     @Published public var isMultiOutputActive: Bool = true
@@ -87,8 +72,7 @@ public final class AppState: ObservableObject {
     private var distributedObserver: NSObjectProtocol?
     private var accessibilityObserver: NSObjectProtocol?
     private var isDraggingCombined = false
-    private var isDraggingMac = false
-    private var isDraggingDesktop = false
+    private var draggingEndpointID: String?
 
     private let defaults = UserDefaults.standard
     private let bindingsKey = "com.srilok.marc.bindings"
@@ -100,7 +84,7 @@ public final class AppState: ObservableObject {
         loadPreferences()
         setupCoreAudioCallbacks()
         setupDistributedNotifications()
-        refreshAll(includeDDC: true, initializeAnchorsIfNeeded: true)
+        refreshAll(probeDDC: true)
         checkAccessibility()
         refreshLaunchAtLogin()
     }
@@ -114,86 +98,117 @@ public final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - Refresh
+    // MARK: - Refresh & Detection
 
-    public func refreshAll(includeDDC: Bool = true, initializeAnchorsIfNeeded: Bool = false) {
-        let macDev = engine.coreAudio.findMacSpeakerDevice()
-        engine.coreAudio.startObserving(macDeviceID: macDev?.id)
-
+    public func refreshAll(probeDDC: Bool = true) {
         outputDevices = engine.coreAudio.allOutputDevices()
         defaultOutputID = engine.coreAudio.defaultOutputDeviceID() ?? 0
 
-        let snapFast = engine.readSnapshot(includeDDC: false)
-        applySnapshot(snapFast, updateDDCFields: false)
+        if !probeDDC {
+            let snapFast = engine.detectAndReadSnapshot(probeDDC: false)
+            applySnapshot(snapFast, preserveDDC: true)
+            return
+        }
 
-        if includeDDC {
-            engine.benq.readStateAsync { [weak self] ddc in
-                guard let self else { return }
-                Task { @MainActor in
-                    self.desktopAvailable = ddc.connected
-                    self.desktopName = ddc.displayName
-                    if ddc.connected && !self.isDraggingDesktop && !self.isDraggingCombined {
-                        self.desktopVolume = ddc.normalizedVolume
-                        self.desktopRawVolume = ddc.rawVolume
-                        self.desktopMaxVolume = ddc.maxVolume
-                        self.desktopMuted = ddc.isMuted
-                    }
-                    if initializeAnchorsIfNeeded && !self.defaults.bool(forKey: "com.srilok.marc.anchorsInitialized") {
-                        self.engine.refreshAnchorsFromCurrentHardware()
-                        self.defaults.set(true, forKey: "com.srilok.marc.anchorsInitialized")
-                    }
-                    self.recomputeCombinedDisplay()
-                }
+        let eng = engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let snap = eng.detectAndReadSnapshot(probeDDC: true)
+            Task { @MainActor in
+                self?.applySnapshot(snap, preserveDDC: false)
             }
         }
     }
 
-    private func applySnapshot(_ snap: MultiVolumeSnapshot, updateDDCFields: Bool) {
+    public func detectAudioOutputs() {
+        guard !isDetecting else { return }
+        isDetecting = true
+        let eng = engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let snap = eng.recalibrateFromDetection(syncDDC: true)
+            Task { @MainActor in
+                guard let self else { return }
+                self.isDetecting = false
+                self.applySnapshot(snap, preserveDDC: false)
+            }
+        }
+    }
+
+    public func toggleEndpointOverride(id: String, include: Bool) {
+        engine.setEndpointOverride(id: id, include: include)
+        detectAudioOutputs()
+    }
+
+    private func applySnapshot(_ snap: MultiVolumeSnapshot, preserveDDC: Bool) {
         activeOutputName = snap.activeOutputName
         isMultiOutputActive = snap.isMultiOutputActive
         balanceMode = snap.balanceMode
-        macName = snap.macName
-        macAvailable = snap.macAvailable
+        excludedEndpoints = snap.excludedEndpoints
+        if !snap.discoverySummary.isEmpty && (!preserveDDC || discoverySummary.isEmpty) {
+            discoverySummary = snap.discoverySummary
+        }
 
-        if !isDraggingMac && !isDraggingCombined {
-            macVolume = snap.macVolume
-            macMuted = snap.macMuted
+        var merged = snap.endpoints
+        if preserveDDC {
+            let existingByID = Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, $0) })
+            merged = snap.endpoints.map { ep in
+                if ep.controlKind == .unsupported,
+                   let prev = existingByID[ep.id],
+                   case .ddc = prev.controlKind {
+                    var copy = ep
+                    copy = AudioEndpoint(
+                        id: ep.id,
+                        coreAudioID: ep.coreAudioID,
+                        ddcKey: prev.ddcKey,
+                        name: ep.name,
+                        role: ep.role,
+                        controlKind: prev.controlKind,
+                        transportLabel: ep.transportLabel,
+                        isHeadphone: ep.isHeadphone,
+                        exclusionReason: ep.exclusionReason,
+                        isIncluded: ep.isIncluded,
+                        volume: prev.volume,
+                        rawDDCVolume: prev.rawDDCVolume,
+                        maxDDCVolume: prev.maxDDCVolume,
+                        isMuted: prev.isMuted,
+                        inActiveMultiOutput: ep.inActiveMultiOutput
+                    )
+                    return copy
+                }
+                return ep
+            }
         }
-        if updateDDCFields && !isDraggingDesktop && !isDraggingCombined {
-            desktopAvailable = snap.desktopAvailable
-            desktopName = snap.desktopName
-            desktopVolume = snap.desktopVolume
-            desktopRawVolume = snap.desktopRawVolume
-            desktopMaxVolume = snap.desktopMaxVolume
-            desktopMuted = snap.desktopMuted
+
+        if !isDraggingCombined && draggingEndpointID == nil {
+            endpoints = merged
+            let coreAudioIDs = merged.filter { $0.controlKind == .coreAudio }.map { $0.coreAudioID }
+            engine.coreAudio.startObserving(deviceIDs: coreAudioIDs)
+            recomputeCombinedDisplay()
         }
-        recomputeCombinedDisplay()
     }
 
     private func recomputeCombinedDisplay() {
         guard !isDraggingCombined else { return }
         let cfg = VolumeStateStore.load()
-        if macAvailable && desktopAvailable {
-            combinedVolume = engine.computeCombinedFromDevices(mac: macVolume, desktop: desktopVolume, config: cfg)
-            combinedMuted = macMuted && desktopMuted
-        } else if macAvailable {
-            combinedVolume = macVolume
-            combinedMuted = macMuted
-        } else {
-            combinedVolume = desktopVolume
-            combinedMuted = desktopMuted
-        }
+        combinedVolume = engine.computeCombined(endpoints: endpoints, config: cfg)
+        let active = activeEndpoints()
+        combinedMuted = !active.isEmpty && active.allSatisfy { $0.isMuted }
+    }
+
+    private func activeEndpoints() -> [AudioEndpoint] {
+        let controllable = endpoints.filter { $0.isControllable }
+        let inMulti = controllable.filter { $0.inActiveMultiOutput }
+        return inMulti.isEmpty ? controllable : inMulti
     }
 
     public func setPopoverOpen(_ open: Bool) {
         ddcRefreshTimer?.invalidate()
         ddcRefreshTimer = nil
         if open {
-            refreshAll(includeDDC: true)
+            refreshAll(probeDDC: true)
             checkAccessibility()
-            ddcRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+            ddcRefreshTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in
-                    self?.refreshAll(includeDDC: true)
+                    self?.refreshAll(probeDDC: true)
                 }
             }
         }
@@ -207,77 +222,88 @@ public final class AppState: ObservableObject {
         combinedVolume = clamped
         if clamped > 0.001 {
             combinedMuted = false
-            macMuted = false
-            desktopMuted = false
         }
-        let targets = engine.setCombinedVolume(clamped, syncDDC: false)
-        macVolume = targets.mac
-        desktopVolume = targets.desktop
-        desktopRawVolume = Int(round(targets.desktop * Double(max(desktopMaxVolume, 1))))
+
+        let applied = engine.setCombinedVolume(clamped, endpoints: endpoints, syncDDC: false)
+        for idx in endpoints.indices {
+            let id = endpoints[idx].id
+            if let newVol = applied[id] {
+                endpoints[idx].volume = newVol
+                if let maxDDC = endpoints[idx].maxDDCVolume {
+                    endpoints[idx].rawDDCVolume = Int(round(newVol * Double(max(maxDDC, 1))))
+                }
+                if clamped > 0.001 {
+                    endpoints[idx].isMuted = false
+                }
+            }
+        }
     }
 
     public func toggleCombinedMute() {
         let next = !combinedMuted
         combinedMuted = next
-        macMuted = next
-        desktopMuted = next
-        engine.setCombinedMute(next, syncDDC: false)
+        let activeIDs = Set(activeEndpoints().map { $0.id })
+        for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
+            endpoints[idx].isMuted = next
+        }
+        engine.setCombinedMute(next, endpoints: endpoints, syncDDC: false)
     }
 
-    public func setMacSlider(_ value: Double, isEditing: Bool) {
-        isDraggingMac = isEditing
+    public func setEndpointSlider(id: String, value: Double, isEditing: Bool) {
+        guard balanceMode.allowsIndividualControl else { return }
+        draggingEndpointID = isEditing ? id : nil
+        guard let idx = endpoints.firstIndex(where: { $0.id == id }) else { return }
+
         let clamped = min(max(value, 0.0), 1.0)
-        macVolume = clamped
-        if clamped > 0.001 { macMuted = false }
-        engine.setMacVolume(clamped, updateAnchor: true)
+        endpoints[idx].volume = clamped
+        if let maxDDC = endpoints[idx].maxDDCVolume {
+            endpoints[idx].rawDDCVolume = Int(round(clamped * Double(max(maxDDC, 1))))
+        }
+        if clamped > 0.001 {
+            endpoints[idx].isMuted = false
+        }
+
+        engine.setEndpointVolume(endpoints[idx], volume: clamped, allEndpoints: endpoints, syncDDC: false)
         recomputeCombinedDisplay()
     }
 
-    public func toggleMacMute() {
-        let next = !macMuted
-        macMuted = next
-        engine.setMacMute(next)
-        recomputeCombinedDisplay()
-    }
+    public func toggleEndpointMute(id: String) {
+        guard balanceMode.allowsIndividualControl else { return }
+        guard let idx = endpoints.firstIndex(where: { $0.id == id }) else { return }
 
-    public func setDesktopSlider(_ value: Double, isEditing: Bool) {
-        isDraggingDesktop = isEditing
-        let clamped = min(max(value, 0.0), 1.0)
-        desktopVolume = clamped
-        desktopRawVolume = Int(round(clamped * Double(max(desktopMaxVolume, 1))))
-        if clamped > 0.001 { desktopMuted = false }
-        engine.setDesktopVolume(clamped, syncDDC: false, updateAnchor: true)
-        recomputeCombinedDisplay()
-    }
-
-    public func toggleDesktopMute() {
-        let next = !desktopMuted
-        desktopMuted = next
-        engine.setDesktopMute(next, syncDDC: false)
+        let next = !endpoints[idx].isMuted
+        endpoints[idx].isMuted = next
+        engine.setEndpointMute(endpoints[idx], muted: next, syncDDC: false)
         recomputeCombinedDisplay()
     }
 
     public func setBalanceMode(_ mode: BalanceMode) {
         balanceMode = mode
-        let applied = engine.applyBalanceMode(mode, currentCombined: combinedVolume, syncDDC: false)
-        macVolume = applied.mac
-        desktopVolume = applied.desktop
-        desktopRawVolume = Int(round(applied.desktop * Double(max(desktopMaxVolume, 1))))
-        if applied.mac > 0.001 { macMuted = false }
-        if applied.desktop > 0.001 { desktopMuted = false }
-        combinedMuted = macMuted && desktopMuted
+        let applied = engine.applyBalanceMode(mode, endpoints: endpoints, currentCombined: combinedVolume, syncDDC: false)
+        for idx in endpoints.indices {
+            let id = endpoints[idx].id
+            if let val = applied[id] {
+                endpoints[idx].volume = val
+                if let maxDDC = endpoints[idx].maxDDCVolume {
+                    endpoints[idx].rawDDCVolume = Int(round(val * Double(max(maxDDC, 1))))
+                }
+                if val > 0.001 {
+                    endpoints[idx].isMuted = false
+                }
+            }
+        }
         recomputeCombinedDisplay()
     }
 
     public func selectOutputDevice(_ id: AudioDeviceID) {
         engine.coreAudio.setDefaultOutputDevice(id)
-        refreshAll(includeDDC: false)
+        refreshAll(probeDDC: true)
     }
 
     // MARK: - Shortcut / Hotkey Triggers
 
     public func performShortcutAction(_ action: ShortcutActionID, showHUDFeedback: Bool = true) {
-        let step = 0.0625 // 1/16th step matching macOS volume keys
+        let step = 0.0625
         switch action {
         case .combinedUp:
             let next = min(combinedVolume + step, 1.0)
@@ -296,40 +322,46 @@ public final class AppState: ObservableObject {
             if showHUDFeedback && showHUD {
                 VolumeHUDPanel.shared.show(title: "Combined", volume: combinedVolume, muted: combinedMuted, icon: combinedMuted ? "speaker.slash.fill" : "speaker.wave.3.fill")
             }
-        case .macUp:
-            let next = min(macVolume + step, 1.0)
-            setMacSlider(next, isEditing: false)
+        case .macUp, .macDown, .macMute:
+            guard let ep = endpoints.first(where: { $0.role == .nearFieldCenter && $0.isControllable })
+                    ?? endpoints.first(where: { $0.isControllable }) else { return }
+            handleEndpointShortcut(ep: ep, action: action, step: step, showHUDFeedback: showHUDFeedback)
+        case .desktopUp, .desktopDown, .desktopMute:
+            guard let ep = endpoints.first(where: { $0.role == .displayStereo && $0.isControllable }) else { return }
+            handleEndpointShortcut(ep: ep, action: action, step: step, showHUDFeedback: showHUDFeedback)
+        }
+    }
+
+    private func handleEndpointShortcut(ep: AudioEndpoint, action: ShortcutActionID, step: Double, showHUDFeedback: Bool) {
+        // Shortcut keys always let the user adjust individual target by auto-switching to Custom if needed
+        if balanceMode != .custom {
+            balanceMode = .custom
+            var cfg = VolumeStateStore.load()
+            cfg.balanceMode = .custom
+            VolumeStateStore.save(cfg)
+        }
+        switch action {
+        case .macUp, .desktopUp:
+            let next = min(ep.volume + step, 1.0)
+            setEndpointSlider(id: ep.id, value: next, isEditing: false)
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Mac mini", volume: next, muted: false, icon: "macmini.fill")
+                VolumeHUDPanel.shared.show(title: ep.name, volume: next, muted: false, icon: ep.role.defaultSymbol)
             }
-        case .macDown:
-            let next = max(macVolume - step, 0.0)
-            setMacSlider(next, isEditing: false)
+        case .macDown, .desktopDown:
+            let next = max(ep.volume - step, 0.0)
+            setEndpointSlider(id: ep.id, value: next, isEditing: false)
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Mac mini", volume: next, muted: next <= 0.001, icon: "macmini.fill")
+                VolumeHUDPanel.shared.show(title: ep.name, volume: next, muted: next <= 0.001, icon: ep.role.defaultSymbol)
             }
-        case .macMute:
-            toggleMacMute()
+        case .macMute, .desktopMute:
+            toggleEndpointMute(id: ep.id)
+            let updated = endpoints.first(where: { $0.id == ep.id })
+            let mutedNow = updated?.isMuted ?? !ep.isMuted
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Mac mini", volume: macVolume, muted: macMuted, icon: macMuted ? "speaker.slash.fill" : "macmini.fill")
+                VolumeHUDPanel.shared.show(title: ep.name, volume: updated?.volume ?? ep.volume, muted: mutedNow, icon: mutedNow ? "speaker.slash.fill" : ep.role.defaultSymbol)
             }
-        case .desktopUp:
-            let next = min(desktopVolume + step, 1.0)
-            setDesktopSlider(next, isEditing: false)
-            if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "BenQ MA270U", volume: next, muted: false, icon: "display")
-            }
-        case .desktopDown:
-            let next = max(desktopVolume - step, 0.0)
-            setDesktopSlider(next, isEditing: false)
-            if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "BenQ MA270U", volume: next, muted: next <= 0.001, icon: "display")
-            }
-        case .desktopMute:
-            toggleDesktopMute()
-            if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "BenQ MA270U", volume: desktopVolume, muted: desktopMuted, icon: desktopMuted ? "speaker.slash.fill" : "display")
-            }
+        default:
+            break
         }
     }
 
@@ -431,7 +463,7 @@ public final class AppState: ObservableObject {
     private func setupCoreAudioCallbacks() {
         engine.coreAudio.onChange = { [weak self] in
             Task { @MainActor in
-                self?.refreshAll(includeDDC: false)
+                self?.refreshAll(probeDDC: false)
             }
         }
     }
@@ -447,16 +479,16 @@ public final class AppState: ObservableObject {
             let muted = note.userInfo?["muted"] as? Bool ?? false
             Task { @MainActor in
                 guard let self else { return }
-                self.refreshAll(includeDDC: true)
+                self.refreshAll(probeDDC: true)
                 if self.showHUD {
                     let title: String
                     let icon: String
                     switch target {
                     case "mac":
-                        title = "Mac mini"
+                        title = "Mac"
                         icon = muted ? "speaker.slash.fill" : "macmini.fill"
                     case "desktop":
-                        title = "BenQ MA270U"
+                        title = "Display"
                         icon = muted ? "speaker.slash.fill" : "display"
                     default:
                         title = "Combined"
@@ -481,8 +513,6 @@ public final class AppState: ObservableObject {
         }
     }
 
-    // Default 2-key global shortcuts (Control + 1 key — avoids all Rectangle & macOS shortcuts)
-    // controlKey = 4096 (0x1000)
     public static let defaultBindings: [ShortcutActionID: KeyCombo] = [
         .combinedUp:   KeyCombo(keyCode: 24, modifiers: 0x1000), // ⌃=
         .combinedDown: KeyCombo(keyCode: 27, modifiers: 0x1000), // ⌃-

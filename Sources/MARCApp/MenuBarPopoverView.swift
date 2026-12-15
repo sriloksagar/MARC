@@ -6,6 +6,7 @@ import MARCCore
 public struct MenuBarPopoverView: View {
     @ObservedObject var state: AppState
     @State private var selectedTab: PopoverTab = .volumes
+    @State private var showHiddenDevices = false
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
 
@@ -31,7 +32,7 @@ public struct MenuBarPopoverView: View {
             footerBar
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: 350)
         .onDisappear {
             stopRecording()
         }
@@ -80,7 +81,7 @@ public struct MenuBarPopoverView: View {
                 .fixedSize()
 
                 Button {
-                    state.refreshAll(includeDDC: true)
+                    state.refreshAll(probeDDC: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -89,7 +90,7 @@ public struct MenuBarPopoverView: View {
                         .background(Circle().fill(Color.primary.opacity(0.06)))
                 }
                 .buttonStyle(.plain)
-                .help("Refresh Audio & BenQ DDC/CI")
+                .help("Refresh Audio & DDC/CI")
             }
 
             Picker("", selection: $selectedTab) {
@@ -113,7 +114,8 @@ public struct MenuBarPopoverView: View {
                 useMARCLogo: true,
                 value: state.combinedVolume,
                 isMuted: state.combinedMuted,
-                isAvailable: state.macAvailable || state.desktopAvailable,
+                isAvailable: state.endpoints.contains(where: { $0.isControllable }),
+                isLocked: false,
                 accentColor: .accentColor,
                 onChange: { val, editing in
                     state.setCombinedSlider(val, isEditing: editing)
@@ -123,7 +125,7 @@ public struct MenuBarPopoverView: View {
                 }
             )
 
-            // Audio Profile Mode picker (Flat, Stereo-Bass, Voice)
+            // 4-option Profile selector: Flat | Stereo-Mix | Voice | Custom
             VStack(spacing: 5) {
                 HStack {
                     Text("Profile")
@@ -147,37 +149,72 @@ public struct MenuBarPopoverView: View {
             }
             .padding(.horizontal, 4)
 
-            VolumeBarSlider(
-                title: state.macName,
-                subtitle: "CoreAudio",
-                icon: "macmini.fill",
-                value: state.macVolume,
-                isMuted: state.macMuted,
-                isAvailable: state.macAvailable,
-                accentColor: .blue,
-                onChange: { val, editing in
-                    state.setMacSlider(val, isEditing: editing)
-                },
-                onToggleMute: {
-                    state.toggleMacMute()
+            // Dynamic list of permitted endpoints (locked unless Custom mode is active)
+            let isLocked = !state.balanceMode.allowsIndividualControl
+            if state.endpoints.isEmpty {
+                Text("No permitted audio outputs detected. Click \"Detect Audio Outputs\" below.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+            } else if state.endpoints.count > 3 {
+                ScrollView {
+                    endpointList(isLocked: isLocked)
                 }
-            )
+                .frame(maxHeight: 245)
+            } else {
+                endpointList(isLocked: isLocked)
+            }
 
-            VolumeBarSlider(
-                title: state.desktopName,
-                subtitle: state.desktopAvailable ? "DDC \(state.desktopRawVolume)/\(state.desktopMaxVolume)" : "DDC Unavailable",
-                icon: "display",
-                value: state.desktopVolume,
-                isMuted: state.desktopMuted,
-                isAvailable: state.desktopAvailable,
-                accentColor: .indigo,
-                onChange: { val, editing in
-                    state.setDesktopSlider(val, isEditing: editing)
-                },
-                onToggleMute: {
-                    state.toggleDesktopMute()
+            if !state.excludedEndpoints.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showHiddenDevices.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: showHiddenDevices ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("Excluded Headphones / Hidden (\(state.excludedEndpoints.count))")
+                                .font(.system(size: 10.5, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    if showHiddenDevices {
+                        ForEach(state.excludedEndpoints) { ex in
+                            HStack(spacing: 8) {
+                                Image(systemName: "headphones")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(ex.name)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                    Text(ex.exclusionReason ?? "Excluded")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Include") {
+                                    state.toggleEndpointOverride(id: ex.id, include: true)
+                                }
+                                .controlSize(.mini)
+                                .buttonStyle(.bordered)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                        }
+                    }
                 }
-            )
+                .padding(.horizontal, 4)
+            }
 
             if state.magicKeysEnabled && !state.mediaKeyTapActive {
                 HStack(spacing: 8) {
@@ -200,6 +237,68 @@ public struct MenuBarPopoverView: View {
                         .fill(Color.orange.opacity(0.10))
                 )
             }
+
+            // Detect Audio Outputs button
+            VStack(spacing: 4) {
+                Button {
+                    state.detectAudioOutputs()
+                } label: {
+                    HStack(spacing: 6) {
+                        if state.isDetecting {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "waveform.badge.magnifyingglass")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        Text(state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .disabled(state.isDetecting)
+
+                if !state.discoverySummary.isEmpty {
+                    Text(state.discoverySummary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private func endpointList(isLocked: Bool) -> some View {
+        VStack(spacing: 8) {
+            ForEach(state.endpoints) { ep in
+                VolumeBarSlider(
+                    title: ep.name,
+                    subtitle: ep.subtitle,
+                    icon: ep.role.defaultSymbol,
+                    value: ep.volume,
+                    isMuted: ep.isMuted,
+                    isAvailable: ep.isControllable,
+                    isLocked: isLocked,
+                    accentColor: accentColor(for: ep.role),
+                    onChange: { val, editing in
+                        state.setEndpointSlider(id: ep.id, value: val, isEditing: editing)
+                    },
+                    onToggleMute: {
+                        state.toggleEndpointMute(id: ep.id)
+                    }
+                )
+            }
+        }
+    }
+
+    private func accentColor(for role: EndpointRole) -> Color {
+        switch role {
+        case .nearFieldCenter: return .blue
+        case .displayStereo: return .indigo
+        case .externalFullRange: return .teal
+        case .bluetoothSpeaker: return .cyan
         }
     }
 
@@ -262,8 +361,8 @@ public struct MenuBarPopoverView: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
 
                 shortcutGroupCard(title: "Combined Volume", actions: [.combinedUp, .combinedDown, .combinedMute])
-                shortcutGroupCard(title: "Mac mini Volume", actions: [.macUp, .macDown, .macMute])
-                shortcutGroupCard(title: "BenQ Desktop Volume", actions: [.desktopUp, .desktopDown, .desktopMute])
+                shortcutGroupCard(title: "Mac Built-in Volume", actions: [.macUp, .macDown, .macMute])
+                shortcutGroupCard(title: "Display Speaker Volume", actions: [.desktopUp, .desktopDown, .desktopMute])
 
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: Binding(
@@ -356,7 +455,7 @@ public struct MenuBarPopoverView: View {
 
     private var footerBar: some View {
         HStack {
-            Text("⌃=/- Combined • ⌃./, Mac • ⌃9/8 BenQ")
+            Text("⌃=/- Combined • ⌃./, Mac • ⌃9/8 Display")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -380,13 +479,11 @@ public struct MenuBarPopoverView: View {
         recordingAction = action
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            // Escape cancels recording
             if event.keyCode == 53 && flags.isEmpty {
                 stopRecording()
                 return nil
             }
             let carbonMods = HotkeyManager.carbonModifiers(from: flags)
-            // Require at least one modifier key so normal typing isn't captured
             guard carbonMods != 0 else {
                 NSSound.beep()
                 return nil
