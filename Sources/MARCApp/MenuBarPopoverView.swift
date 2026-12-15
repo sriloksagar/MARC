@@ -36,7 +36,7 @@ public struct MenuBarPopoverView: View {
             footerBar
         }
         .padding(14)
-        .frame(width: 350)
+        .frame(width: selectedTab == .spatial ? 426 : 350)
         .onDisappear {
             stopRecording()
         }
@@ -494,70 +494,74 @@ public struct MenuBarPopoverView: View {
             ? assigned.map { shortLabel($0.name) }.joined(separator: ", ")
             : "None"
 
-        return VStack(spacing: 4) {
-            Text(direction.label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(hasAssigned ? .primary : .secondary)
-
-            Menu {
-                if direction != .center && hasAssigned {
-                    Button {
-                        if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                        for ep in assigned {
-                            state.setSpatialDirection(endpointID: ep.id, direction: .center)
-                        }
-                    } label: {
-                        Text("None")
+        return Menu {
+            if direction != .center && hasAssigned {
+                Button {
+                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
+                    for ep in assigned {
+                        state.setSpatialDirection(endpointID: ep.id, direction: .center)
                     }
-                    Divider()
+                } label: {
+                    Text("None")
                 }
-
-                if state.endpoints.isEmpty {
-                    Text("No audio sources detected")
-                } else {
-                    ForEach(state.endpoints) { ep in
-                        let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
-                        Button {
-                            if state.spatialMode != .manual {
-                                state.setSpatialMode(.manual)
-                            }
-                            state.setSpatialDirection(endpointID: ep.id, direction: direction)
-                        } label: {
-                            HStack {
-                                Text(ep.name)
-                                if currentDir == direction {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(boxText)
-                        .font(.system(size: 10, weight: hasAssigned ? .semibold : .regular))
-                        .foregroundStyle(hasAssigned ? .primary : .secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 2)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 8)
-                .frame(width: 96, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hasAssigned ? slotColor.opacity(0.18) : Color.primary.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(hasAssigned ? slotColor.opacity(0.75) : Color.primary.opacity(0.14), lineWidth: 0.9)
-                )
+                Divider()
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+
+            if state.endpoints.isEmpty {
+                Text("No audio sources detected")
+            } else {
+                ForEach(state.endpoints) { ep in
+                    let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
+                    Button {
+                        if state.spatialMode != .manual {
+                            state.setSpatialMode(.manual)
+                        }
+                        state.setSpatialDirection(endpointID: ep.id, direction: direction)
+                    } label: {
+                        HStack {
+                            Text(ep.name)
+                            if currentDir == direction {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(direction.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(boxText)
+                    .font(.system(size: 10.5, weight: hasAssigned ? .semibold : .regular))
+                    .foregroundStyle(hasAssigned ? .primary : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 17, height: 17)
+                    .background(Circle().fill(Color.primary.opacity(0.11)))
+            }
+            .padding(.horizontal, 9)
+            .frame(width: 120, height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(hasAssigned ? slotColor.opacity(0.15) : Color.primary.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(hasAssigned ? slotColor.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: 0.75)
+            )
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 
     private func shortLabel(_ name: String) -> String {
