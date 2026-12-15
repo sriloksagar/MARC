@@ -10,7 +10,7 @@ private struct VolumeHUDView: View {
     var body: some View {
         HStack(spacing: 12) {
             Group {
-                if title == "Combined",
+                if title.hasPrefix("Combined"),
                    let nsImg = Bundle.main.image(forResource: NSImage.Name(muted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
                     Image(nsImage: nsImg)
                         .renderingMode(.template)

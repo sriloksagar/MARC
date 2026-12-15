@@ -10,6 +10,7 @@ public struct VolumeBarSlider: View {
     public let isMuted: Bool
     public let isAvailable: Bool
     public let isLocked: Bool
+    public let embedded: Bool
     public let accentColor: Color
     public let onChange: (Double, Bool) -> Void
     public let onToggleMute: () -> Void
@@ -27,6 +28,7 @@ public struct VolumeBarSlider: View {
         isMuted: Bool,
         isAvailable: Bool = true,
         isLocked: Bool = false,
+        embedded: Bool = false,
         accentColor: Color = .accentColor,
         onChange: @escaping (Double, Bool) -> Void,
         onToggleMute: @escaping () -> Void
@@ -40,6 +42,7 @@ public struct VolumeBarSlider: View {
         self.isMuted = isMuted
         self.isAvailable = isAvailable
         self.isLocked = isLocked
+        self.embedded = embedded
         self.accentColor = accentColor
         self.onChange = onChange
         self.onToggleMute = onToggleMute
@@ -154,15 +157,19 @@ public struct VolumeBarSlider: View {
                 .frame(height: 24)
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(isLocked ? 0.032 : 0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-        )
+        .padding(embedded ? 2 : 10)
+        .background {
+            if !embedded {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(isLocked ? 0.032 : 0.045))
+            }
+        }
+        .overlay {
+            if !embedded {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+            }
+        }
         .opacity(isLocked ? 0.84 : 1.0)
         .onHover { hovering in
             isHovering = hovering

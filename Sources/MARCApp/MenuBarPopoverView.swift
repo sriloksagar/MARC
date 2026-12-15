@@ -114,9 +114,10 @@ public struct MenuBarPopoverView: View {
 
     private var volumesSection: some View {
         VStack(spacing: 10) {
+            // Bounded Box 1: Combined Volume
             VolumeBarSlider(
-                title: "Combined",
-                subtitle: state.balanceMode.label,
+                title: "Combined Volume",
+                subtitle: nil,
                 icon: "speaker.wave.3.fill",
                 useMARCLogo: true,
                 value: state.combinedVolume,
@@ -132,17 +133,9 @@ public struct MenuBarPopoverView: View {
                 }
             )
 
-            // 4-option Profile selector: Flat | Stereo-Mix | Voice | Custom
-            VStack(spacing: 5) {
-                HStack {
-                    Text("Profile")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(state.balanceMode.description)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
+            // Bounded Box 2: Audio Mode Picker + Individual Sliders
+            let isLocked = !state.balanceMode.allowsIndividualControl
+            VStack(spacing: 10) {
                 Picker("", selection: Binding(
                     get: { state.balanceMode },
                     set: { state.setBalanceMode($0) }
@@ -153,22 +146,27 @@ public struct MenuBarPopoverView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-            }
-            .padding(.horizontal, 4)
 
-            // Dynamic list of permitted endpoints (locked unless Custom mode is active)
-            let isLocked = !state.balanceMode.allowsIndividualControl
-            if state.endpoints.isEmpty {
-                Text("No permitted audio outputs detected. Click \"Detect Audio Outputs\" below.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-            } else {
-                endpointList(isLocked: isLocked)
+                if state.endpoints.isEmpty {
+                    Text("No permitted audio outputs detected. Click \"Detect Audio Outputs\" below.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    endpointList(isLocked: isLocked)
+                }
             }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+            )
 
             if !state.excludedEndpoints.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -295,8 +293,12 @@ public struct MenuBarPopoverView: View {
     }
 
     private func endpointList(isLocked: Bool) -> some View {
-        VStack(spacing: 8) {
-            ForEach(state.endpoints) { ep in
+        VStack(spacing: 10) {
+            ForEach(Array(state.endpoints.enumerated()), id: \.element.id) { index, ep in
+                if index > 0 {
+                    Divider()
+                        .opacity(0.4)
+                }
                 VolumeBarSlider(
                     title: ep.name,
                     subtitle: ep.subtitle,
@@ -305,6 +307,7 @@ public struct MenuBarPopoverView: View {
                     isMuted: ep.isMuted,
                     isAvailable: ep.isControllable,
                     isLocked: isLocked,
+                    embedded: true,
                     accentColor: accentColor(for: ep.role),
                     onChange: { val, editing in
                         state.setEndpointSlider(id: ep.id, value: val, isEditing: editing)
