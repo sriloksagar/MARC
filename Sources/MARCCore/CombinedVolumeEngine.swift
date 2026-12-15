@@ -332,6 +332,14 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
     }
 
+    public func restoreEndpointVolumes(_ volumes: [String: Double], endpoints: [AudioEndpoint], syncDDC: Bool = false) {
+        for ep in activeEndpoints(from: endpoints) {
+            if let vol = volumes[ep.id] {
+                writeEndpointVolume(ep, volume: clamp01(vol), syncDDC: syncDDC)
+            }
+        }
+    }
+
     @discardableResult
     public func applyBalanceMode(
         _ mode: BalanceMode,

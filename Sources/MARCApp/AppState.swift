@@ -82,6 +82,9 @@ public final class AppState: ObservableObject {
     private var accessibilityObserver: NSObjectProtocol?
     private var isDraggingCombined = false
     private var draggingEndpointID: String?
+    private var preStandbyVolumes: [String: Double] = [:]
+    private var stateEpoch: Int = 0
+    private var ddcPostToggleWorkItem: DispatchWorkItem?
 
     private let defaults = UserDefaults.standard
     private let bindingsKey = "com.srilok.marc.bindings"
@@ -122,10 +125,12 @@ public final class AppState: ObservableObject {
         }
 
         let eng = engine
+        let capturedEpoch = stateEpoch
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let snap = eng.detectAndReadSnapshot(probeDDC: true)
             Task { @MainActor in
-                self?.applySnapshot(snap, preserveDDC: false)
+                guard let self, self.stateEpoch == capturedEpoch else { return }
+                self.applySnapshot(snap, preserveDDC: false)
             }
         }
     }
@@ -190,10 +195,33 @@ public final class AppState: ObservableObject {
             discoverySummary = snap.discoverySummary
         }
 
-        var merged = snap.endpoints
+        var merged = snap.endpoints.map { ep -> AudioEndpoint in
+            // Monitors such as BenQ MA270U can report 0 volume while muted over DDC; preserve remembered non-zero volume.
+            if (ep.isMuted || !isPowerOn), ep.volume <= 0.001, let saved = preStandbyVolumes[ep.id], saved > 0.001 {
+                let raw = ep.maxDDCVolume.map { Int(round(saved * Double(max($0, 1)))) }
+                return AudioEndpoint(
+                    id: ep.id,
+                    coreAudioID: ep.coreAudioID,
+                    ddcKey: ep.ddcKey,
+                    name: ep.name,
+                    role: ep.role,
+                    controlKind: ep.controlKind,
+                    transportLabel: ep.transportLabel,
+                    isHeadphone: ep.isHeadphone,
+                    exclusionReason: ep.exclusionReason,
+                    isIncluded: ep.isIncluded,
+                    volume: saved,
+                    rawDDCVolume: raw,
+                    maxDDCVolume: ep.maxDDCVolume,
+                    isMuted: ep.isMuted,
+                    inActiveMultiOutput: ep.inActiveMultiOutput
+                )
+            }
+            return ep
+        }
         if preserveDDC {
             let existingByID = Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, $0) })
-            merged = snap.endpoints.map { ep in
+            merged = merged.map { ep in
                 if ep.controlKind == .unsupported,
                    let prev = existingByID[ep.id],
                    case .ddc = prev.controlKind {
@@ -263,6 +291,8 @@ public final class AppState: ObservableObject {
     // MARK: - Interactive Slider Controls
 
     public func setCombinedSlider(_ value: Double, isEditing: Bool) {
+        stateEpoch += 1
+        ddcPostToggleWorkItem?.cancel()
         isDraggingCombined = isEditing
         let clamped = min(max(value, 0.0), 1.0)
         combinedVolume = clamped
@@ -276,6 +306,9 @@ public final class AppState: ObservableObject {
             let id = endpoints[idx].id
             if let newVol = applied[id] {
                 endpoints[idx].volume = newVol
+                if newVol > 0.001 {
+                    preStandbyVolumes[id] = newVol
+                }
                 if let maxDDC = endpoints[idx].maxDDCVolume {
                     endpoints[idx].rawDDCVolume = Int(round(newVol * Double(max(maxDDC, 1))))
                 }
@@ -287,16 +320,7 @@ public final class AppState: ObservableObject {
     }
 
     public func toggleCombinedMute() {
-        let next = !combinedMuted
-        combinedMuted = next
-        if !next {
-            isPowerOn = true
-        }
-        let activeIDs = Set(activeEndpoints().map { $0.id })
-        for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
-            endpoints[idx].isMuted = next
-        }
-        engine.setCombinedMute(next, endpoints: endpoints, syncDDC: false)
+        applyMuteTransition(muted: !combinedMuted, updatePowerState: !combinedMuted ? true : isPowerOn)
     }
 
     public func performPowerHaptic() {
@@ -305,23 +329,82 @@ public final class AppState: ObservableObject {
 
     public func togglePower() {
         let nextPower = !isPowerOn
-        isPowerOn = nextPower
-        let muted = !nextPower
+        applyMuteTransition(muted: !nextPower, updatePowerState: nextPower)
+    }
+
+    private func applyMuteTransition(muted: Bool, updatePowerState: Bool) {
+        stateEpoch += 1
+        ddcPostToggleWorkItem?.cancel()
+
+        isPowerOn = updatePowerState
         combinedMuted = muted
         let activeIDs = Set(activeEndpoints().map { $0.id })
-        for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
-            endpoints[idx].isMuted = muted
+
+        if muted {
+            for ep in endpoints where activeIDs.contains(ep.id) {
+                if ep.volume > 0.001 || preStandbyVolumes[ep.id] == nil {
+                    preStandbyVolumes[ep.id] = ep.volume
+                }
+            }
+            for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
+                endpoints[idx].isMuted = true
+            }
+            engine.setCombinedMute(true, endpoints: endpoints, syncDDC: false)
+        } else {
+            var volumesToRestore: [String: Double] = [:]
+            for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
+                let id = endpoints[idx].id
+                let restoredVol: Double
+                if endpoints[idx].volume > 0.001 {
+                    restoredVol = endpoints[idx].volume
+                } else if let saved = preStandbyVolumes[id], saved > 0.001 {
+                    restoredVol = saved
+                } else {
+                    restoredVol = 0.0
+                }
+                endpoints[idx].volume = restoredVol
+                endpoints[idx].isMuted = false
+                if let maxDDC = endpoints[idx].maxDDCVolume {
+                    endpoints[idx].rawDDCVolume = Int(round(restoredVol * Double(max(maxDDC, 1))))
+                }
+                if restoredVol > 0.001 {
+                    preStandbyVolumes[id] = restoredVol
+                    volumesToRestore[id] = restoredVol
+                }
+            }
+
+            engine.setCombinedMute(false, endpoints: endpoints, syncDDC: false)
+            if !volumesToRestore.isEmpty {
+                engine.restoreEndpointVolumes(volumesToRestore, endpoints: endpoints, syncDDC: false)
+            }
+            recomputeCombinedDisplay()
+
+            // Settle pass after rapid toggling so displays with slow DDC firmware (e.g. BenQ MA270U) lock in volume cleanly
+            let epochAtSchedule = stateEpoch
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.stateEpoch == epochAtSchedule, self.isPowerOn, !self.combinedMuted else { return }
+                self.engine.setCombinedMute(false, endpoints: self.endpoints, syncDDC: false)
+                if !volumesToRestore.isEmpty {
+                    self.engine.restoreEndpointVolumes(volumesToRestore, endpoints: self.endpoints, syncDDC: false)
+                }
+            }
+            ddcPostToggleWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
         }
-        engine.setCombinedMute(muted, endpoints: endpoints, syncDDC: false)
     }
 
     public func setEndpointSlider(id: String, value: Double, isEditing: Bool) {
         guard balanceMode.allowsIndividualControl else { return }
+        stateEpoch += 1
+        ddcPostToggleWorkItem?.cancel()
         draggingEndpointID = isEditing ? id : nil
         guard let idx = endpoints.firstIndex(where: { $0.id == id }) else { return }
 
         let clamped = min(max(value, 0.0), 1.0)
         endpoints[idx].volume = clamped
+        if clamped > 0.001 {
+            preStandbyVolumes[id] = clamped
+        }
         if let maxDDC = endpoints[idx].maxDDCVolume {
             endpoints[idx].rawDDCVolume = Int(round(clamped * Double(max(maxDDC, 1))))
         }
@@ -344,6 +427,8 @@ public final class AppState: ObservableObject {
     }
 
     public func setBalanceMode(_ mode: BalanceMode) {
+        stateEpoch += 1
+        ddcPostToggleWorkItem?.cancel()
         balanceMode = mode
         let applied = engine.applyBalanceMode(mode, endpoints: endpoints, currentCombined: combinedVolume, syncDDC: false)
         for idx in endpoints.indices {

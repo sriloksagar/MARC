@@ -50,21 +50,17 @@ public struct MenuBarPopoverView: View {
     private var headerBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    CamcorderRedLED(isOn: state.isPowerOn)
-
-                    ConvexPowerButton(
-                        isOn: state.isPowerOn,
-                        onPressDown: {
-                            state.performPowerHaptic()
-                        },
-                        onToggle: {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                state.togglePower()
-                            }
+                HardwareRedPowerButton(
+                    isOn: state.isPowerOn,
+                    onPressDown: {
+                        state.performPowerHaptic()
+                    },
+                    onToggle: {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            state.togglePower()
                         }
-                    )
-                }
+                    }
+                )
 
                 Spacer()
 
@@ -809,62 +805,8 @@ private final class SpatialMenuTarget: NSObject {
     }
 }
 
-/// Camcorder-style hardware LED: glowing bright red when active, dull dark red when OFF.
-private struct CamcorderRedLED: View {
-    let isOn: Bool
-
-    var body: some View {
-        ZStack {
-            // Subtle recessed housing ring
-            Circle()
-                .fill(Color.black.opacity(0.65))
-                .frame(width: 12, height: 12)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: isOn
-                            ? [
-                                Color(red: 1.0, green: 0.42, blue: 0.22),
-                                Color(red: 0.98, green: 0.12, blue: 0.08),
-                                Color(red: 0.68, green: 0.02, blue: 0.02)
-                            ]
-                            : [
-                                Color(red: 0.36, green: 0.06, blue: 0.06),
-                                Color(red: 0.24, green: 0.03, blue: 0.03),
-                                Color(red: 0.14, green: 0.015, blue: 0.015)
-                            ],
-                        center: UnitPoint(x: 0.45, y: 0.40),
-                        startRadius: 0.5,
-                        endRadius: 5.5
-                    )
-                )
-                .frame(width: 9.5, height: 9.5)
-                .overlay(
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [Color.white.opacity(isOn ? 0.42 : 0.14), .clear],
-                                center: UnitPoint(x: 0.35, y: 0.28),
-                                startRadius: 0,
-                                endRadius: 3.2
-                            )
-                        )
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.black.opacity(0.55), lineWidth: 0.6)
-                )
-                .shadow(color: isOn ? Color(red: 1.0, green: 0.16, blue: 0.08).opacity(0.95) : .clear, radius: 4.0)
-                .shadow(color: isOn ? Color(red: 1.0, green: 0.10, blue: 0.05).opacity(0.55) : .clear, radius: 8.5)
-        }
-        .animation(.easeInOut(duration: 0.18), value: isOn)
-        .accessibilityLabel(isOn ? "Power LED On" : "Power LED Off")
-    }
-}
-
-/// Machined circular convex hardware power button with top-left specular dome shading and haptic click feedback.
-private struct ConvexPowerButton: View {
+/// Machined circular convex red hardware power button combining a camcorder-style backlit dome LED, centered power glyph, and tactile click haptics.
+private struct HardwareRedPowerButton: View {
     let isOn: Bool
     let onPressDown: () -> Void
     let onToggle: () -> Void
@@ -874,21 +816,21 @@ private struct ConvexPowerButton: View {
 
     var body: some View {
         ZStack {
-            // Machined recessed well surrounding the convex button
+            // Subtle machined dark bezel well
             Circle()
                 .fill(
                     LinearGradient(
-                        colors: [Color.black.opacity(0.65), Color.black.opacity(0.32)],
+                        colors: [Color.black.opacity(0.68), Color.black.opacity(0.32)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
-                .frame(width: 30, height: 30)
+                .frame(width: 31, height: 31)
                 .overlay(
                     Circle()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.black.opacity(0.5), Color.white.opacity(0.11)],
+                                colors: [Color.black.opacity(0.55), Color.white.opacity(0.10)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
@@ -896,66 +838,74 @@ private struct ConvexPowerButton: View {
                         )
                 )
 
-            // Raised convex dome button
+            // Raised convex backlit red hardware dome
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: isPressed
-                            ? [Color(white: 0.22), Color(white: 0.18), Color(white: 0.26)]
-                            : (isOn
-                                ? [Color(white: isHovering ? 0.48 : 0.44), Color(white: 0.28), Color(white: 0.15)]
-                                : [Color(white: isHovering ? 0.39 : 0.35), Color(white: 0.22), Color(white: 0.13)]),
-                        center: isPressed ? UnitPoint(x: 0.52, y: 0.54) : UnitPoint(x: 0.34, y: 0.28),
+                        colors: domeColors,
+                        center: isPressed ? UnitPoint(x: 0.50, y: 0.52) : UnitPoint(x: 0.36, y: 0.30),
                         startRadius: 0.5,
                         endRadius: 17
                     )
                 )
-                .frame(width: 26, height: 26)
+                .frame(width: 27, height: 27)
                 .overlay(
-                    // Convex top-left catchlight dome glare
+                    // Convex top-left glass specular highlight
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [Color.white.opacity(isPressed ? 0.05 : 0.24), .clear],
-                                center: UnitPoint(x: 0.32, y: 0.26),
+                                colors: [Color.white.opacity(isPressed ? 0.08 : (isOn ? 0.30 : 0.18)), .clear],
+                                center: UnitPoint(x: 0.33, y: 0.27),
                                 startRadius: 0,
-                                endRadius: 11
+                                endRadius: 11.5
                             )
                         )
                 )
                 .overlay(
-                    // Beveled rim catching top-left light and casting bottom-right edge shadow
+                    // Beveled rim catching top-left light and casting bottom-right shadow
                     Circle()
                         .strokeBorder(
                             LinearGradient(
                                 colors: isPressed
                                     ? [Color.black.opacity(0.55), Color.white.opacity(0.14)]
-                                    : [Color.white.opacity(0.42), Color.white.opacity(0.08), Color.black.opacity(0.60)],
+                                    : [
+                                        Color.white.opacity(isOn ? 0.42 : 0.24),
+                                        Color.white.opacity(0.06),
+                                        Color.black.opacity(0.65)
+                                    ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
                             lineWidth: 0.9
                         )
                 )
-                .shadow(color: .black.opacity(isPressed ? 0.20 : 0.65), radius: isPressed ? 0.6 : 2.5, x: 0, y: isPressed ? 0.4 : 1.6)
+                // Red camcorder halo when ON; clean hardware drop shadow when OFF
+                .shadow(color: isOn ? Color(red: 1.0, green: 0.18, blue: 0.08).opacity(isPressed ? 0.70 : 0.92) : .clear, radius: isPressed ? 3.5 : 5.5)
+                .shadow(color: isOn ? Color(red: 1.0, green: 0.10, blue: 0.04).opacity(isPressed ? 0.35 : 0.50) : .clear, radius: 11)
+                .shadow(color: .black.opacity(isPressed ? 0.25 : 0.68), radius: isPressed ? 0.6 : 2.4, x: 0, y: isPressed ? 0.4 : 1.5)
                 .scaleEffect(isPressed ? 0.94 : 1.0)
                 .overlay(
-                    Image(systemName: "power")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(isOn ? Color.white.opacity(0.92) : Color.white.opacity(0.45))
-                        .shadow(color: .black.opacity(0.65), radius: 0.6, y: 0.6)
+                    // True geometrically centered IEC power symbol
+                    CenteredPowerGlyph()
+                        .stroke(
+                            isOn ? Color.white.opacity(0.95) : Color.white.opacity(0.48),
+                            style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: 11, height: 11)
+                        .shadow(color: Color.black.opacity(isOn ? 0.35 : 0.55), radius: 0.8, y: 0.5)
                         .scaleEffect(isPressed ? 0.94 : 1.0)
                 )
         }
-        .frame(width: 30, height: 30)
+        .frame(width: 31, height: 31)
         .contentShape(Circle())
+        .animation(.easeInOut(duration: 0.16), value: isOn)
         .onHover { hovering in
             isHovering = hovering
         }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let inside = hypot(value.location.x - 15, value.location.y - 15) <= 17
+                    let inside = hypot(value.location.x - 15.5, value.location.y - 15.5) <= 17.5
                     if inside && !isPressed {
                         isPressed = true
                         onPressDown()
@@ -964,7 +914,7 @@ private struct ConvexPowerButton: View {
                     }
                 }
                 .onEnded { value in
-                    let inside = hypot(value.location.x - 15, value.location.y - 15) <= 17
+                    let inside = hypot(value.location.x - 15.5, value.location.y - 15.5) <= 17.5
                     isPressed = false
                     if inside {
                         onToggle()
@@ -974,5 +924,56 @@ private struct ConvexPowerButton: View {
         .help(isOn ? "Power Off (Mute Outputs)" : "Power On (Restore Outputs)")
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(isOn ? "Power Off" : "Power On")
+    }
+
+    private var domeColors: [Color] {
+        if isOn {
+            if isPressed {
+                return [
+                    Color(red: 0.96, green: 0.28, blue: 0.14),
+                    Color(red: 0.82, green: 0.10, blue: 0.06),
+                    Color(red: 0.56, green: 0.03, blue: 0.03)
+                ]
+            }
+            return [
+                Color(red: 1.00, green: isHovering ? 0.44 : 0.39, blue: 0.21),
+                Color(red: 0.96, green: 0.13, blue: 0.08),
+                Color(red: 0.64, green: 0.025, blue: 0.025)
+            ]
+        } else {
+            if isPressed {
+                return [
+                    Color(red: 0.25, green: 0.045, blue: 0.045),
+                    Color(red: 0.18, green: 0.025, blue: 0.025),
+                    Color(red: 0.12, green: 0.015, blue: 0.015)
+                ]
+            }
+            return [
+                Color(red: isHovering ? 0.42 : 0.37, green: 0.075, blue: 0.075),
+                Color(red: 0.24, green: 0.035, blue: 0.035),
+                Color(red: 0.13, green: 0.015, blue: 0.015)
+            ]
+        }
+    }
+}
+
+/// Pure vector IEC 60417 power glyph whose circular ring center matches the exact center of its bounding frame.
+private struct CenteredPowerGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) * 0.44
+        // Broken circle centered at exact rect midpoint with a symmetric top opening (-128° to -52°)
+        p.addArc(
+            center: center,
+            radius: r,
+            startAngle: .degrees(-52),
+            endAngle: .degrees(232),
+            clockwise: false
+        )
+        // Vertical stem centered horizontally at midX, slightly overlapping top aperture down to center
+        p.move(to: CGPoint(x: center.x, y: center.y - r * 1.12))
+        p.addLine(to: CGPoint(x: center.x, y: center.y - r * 0.08))
+        return p
     }
 }

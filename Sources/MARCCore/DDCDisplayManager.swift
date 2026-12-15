@@ -304,14 +304,25 @@ public final class DDCDisplayManager: @unchecked Sendable {
             }
             stateLock.unlock()
 
-            if let volTarget = nextVol {
-                let raw = UInt16(round(volTarget * Double(max(ch.maxVolume, 1))))
-                _ = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
-                usleep(35_000)
-            }
-            if let muteTarget = nextMute {
-                _ = writeVCPLocked(ch.service, vcp: VCP.audioMute, value: muteTarget ? 1 : 2)
-                usleep(35_000)
+            if let muteTarget = nextMute, !muteTarget {
+                // Unmute BEFORE writing volume so displays (e.g., BenQ) don't discard volume updates while muted
+                _ = writeVCPLocked(ch.service, vcp: VCP.audioMute, value: 2)
+                usleep(50_000)
+                if let volTarget = nextVol {
+                    let raw = UInt16(round(volTarget * Double(max(ch.maxVolume, 1))))
+                    _ = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
+                    usleep(40_000)
+                }
+            } else {
+                if let volTarget = nextVol {
+                    let raw = UInt16(round(volTarget * Double(max(ch.maxVolume, 1))))
+                    _ = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
+                    usleep(40_000)
+                }
+                if let muteTarget = nextMute {
+                    _ = writeVCPLocked(ch.service, vcp: VCP.audioMute, value: muteTarget ? 1 : 2)
+                    usleep(40_000)
+                }
             }
         }
     }
