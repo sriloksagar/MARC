@@ -1,0 +1,408 @@
+import SwiftUI
+import AppKit
+import CoreAudio
+import MARCCore
+
+public struct MenuBarPopoverView: View {
+    @ObservedObject var state: AppState
+    @State private var selectedTab: PopoverTab = .volumes
+    @State private var recordingAction: ShortcutActionID?
+    @State private var keyMonitor: Any?
+
+    enum PopoverTab: String, CaseIterable {
+        case volumes = "Volumes"
+        case shortcuts = "Shortcuts"
+    }
+
+    public init(state: AppState) {
+        self.state = state
+    }
+
+    public var body: some View {
+        VStack(spacing: 12) {
+            headerBar
+
+            if selectedTab == .volumes {
+                volumesSection
+            } else {
+                shortcutsSection
+            }
+
+            footerBar
+        }
+        .padding(14)
+        .frame(width: 340)
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    // MARK: - Header
+
+    private var headerBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Text("MARC")
+                    .font(.system(size: 15, weight: .bold))
+                    .fixedSize()
+
+                Spacer()
+
+                Menu {
+                    ForEach(state.outputDevices) { dev in
+                        Button {
+                            state.selectOutputDevice(dev.id)
+                        } label: {
+                            HStack {
+                                Text(dev.name)
+                                if dev.id == state.defaultOutputID {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(state.isMultiOutputActive ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(state.activeOutputName)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                Button {
+                    state.refreshAll(includeDDC: true)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .help("Refresh Audio & BenQ DDC/CI")
+            }
+
+            Picker("", selection: $selectedTab) {
+                ForEach(PopoverTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    // MARK: - Volumes Tab
+
+    private var volumesSection: some View {
+        VStack(spacing: 10) {
+            VolumeBarSlider(
+                title: "Combined",
+                subtitle: state.balanceMode.label,
+                icon: "speaker.wave.3.fill",
+                useMARCLogo: true,
+                value: state.combinedVolume,
+                isMuted: state.combinedMuted,
+                isAvailable: state.macAvailable || state.desktopAvailable,
+                accentColor: .accentColor,
+                onChange: { val, editing in
+                    state.setCombinedSlider(val, isEditing: editing)
+                },
+                onToggleMute: {
+                    state.toggleCombinedMute()
+                }
+            )
+
+            // Audio Profile Mode picker (Flat, Stereo-Bass, Voice)
+            VStack(spacing: 5) {
+                HStack {
+                    Text("Profile")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(state.balanceMode.description)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Picker("", selection: Binding(
+                    get: { state.balanceMode },
+                    set: { state.setBalanceMode($0) }
+                )) {
+                    ForEach(BalanceMode.allCases, id: \.self) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(.horizontal, 4)
+
+            VolumeBarSlider(
+                title: state.macName,
+                subtitle: "CoreAudio",
+                icon: "macmini.fill",
+                value: state.macVolume,
+                isMuted: state.macMuted,
+                isAvailable: state.macAvailable,
+                accentColor: .blue,
+                onChange: { val, editing in
+                    state.setMacSlider(val, isEditing: editing)
+                },
+                onToggleMute: {
+                    state.toggleMacMute()
+                }
+            )
+
+            VolumeBarSlider(
+                title: state.desktopName,
+                subtitle: state.desktopAvailable ? "DDC \(state.desktopRawVolume)/\(state.desktopMaxVolume)" : "DDC Unavailable",
+                icon: "display",
+                value: state.desktopVolume,
+                isMuted: state.desktopMuted,
+                isAvailable: state.desktopAvailable,
+                accentColor: .indigo,
+                onChange: { val, editing in
+                    state.setDesktopSlider(val, isEditing: editing)
+                },
+                onToggleMute: {
+                    state.toggleDesktopMute()
+                }
+            )
+
+            if state.magicKeysEnabled && !state.mediaKeyTapActive {
+                HStack(spacing: 8) {
+                    Image(systemName: "keyboard.badge.ellipsis")
+                        .foregroundStyle(.orange)
+                    Text("Accessibility trust needed for F10/F11/F12. (If MARC is listed, remove it with – and re-add.)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Settings") {
+                        state.openAccessibilitySettings()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.orange.opacity(0.10))
+                )
+            }
+        }
+    }
+
+    // MARK: - Shortcuts Tab
+
+    private var shortcutsSection: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { state.magicKeysEnabled },
+                        set: { state.setMagicKeysEnabled($0) }
+                    )) {
+                        Text("Magic Keyboard Keys (F10 / F11 / F12)")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    if state.magicKeysEnabled {
+                        Toggle(isOn: Binding(
+                            get: { state.magicKeysOnlyForMultiOutput },
+                            set: { state.setMagicKeysOnlyForMultiOutput($0) }
+                        )) {
+                            Text("Only when active output lacks volume")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+
+                        if !state.mediaKeyTapActive {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(state.accessibilityGranted
+                                     ? "Event tap blocked — check Input Monitoring & Accessibility."
+                                     : "Needs Accessibility (remove old MARC with – and re-add after rebuilds).")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.orange)
+                                HStack(spacing: 6) {
+                                    Button("Request Prompt") {
+                                        state.requestAccessibilityPrompt()
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderedProminent)
+                                    Button("Open Settings") {
+                                        state.openAccessibilitySettings()
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        } else {
+                            Label("Magic Keyboard volume keys active", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+
+                shortcutGroupCard(title: "Combined Volume", actions: [.combinedUp, .combinedDown, .combinedMute])
+                shortcutGroupCard(title: "Mac mini Volume", actions: [.macUp, .macDown, .macMute])
+                shortcutGroupCard(title: "BenQ Desktop Volume", actions: [.desktopUp, .desktopDown, .desktopMute])
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { state.showHUD },
+                        set: { state.setShowHUD($0) }
+                    )) {
+                        Text("Show on-screen volume HUD")
+                            .font(.system(size: 11.5))
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    Toggle(isOn: Binding(
+                        get: { state.launchAtLogin },
+                        set: { state.toggleLaunchAtLogin($0) }
+                    )) {
+                        Text("Launch MARC at login")
+                            .font(.system(size: 11.5))
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+
+                HStack {
+                    Spacer()
+                    Button("Reset Default Shortcuts") {
+                        state.resetDefaultBindings()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .frame(maxHeight: 330)
+    }
+
+    private func shortcutGroupCard(title: String, actions: [ShortcutActionID]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            ForEach(actions) { action in
+                HStack {
+                    Text(action.title)
+                        .font(.system(size: 11.5))
+                    Spacer()
+
+                    let isRecording = (recordingAction == action)
+                    Button {
+                        if isRecording {
+                            stopRecording()
+                        } else {
+                            startRecording(for: action)
+                        }
+                    } label: {
+                        Text(isRecording ? "Press keys…" : HotkeyManager.displayString(for: state.bindings[action]))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(isRecording ? Color.white : Color.primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isRecording ? Color.accentColor : Color.primary.opacity(0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    if state.bindings[action] != nil {
+                        Button {
+                            state.updateBinding(action, combo: nil)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear shortcut")
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+    }
+
+    // MARK: - Footer
+
+    private var footerBar: some View {
+        HStack {
+            Text("⌃=/- Combined • ⌃./, Mac • ⌃9/8 BenQ")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+
+            Spacer()
+
+            Button("Quit") {
+                NSApp.terminate(nil)
+            }
+            .controlSize(.small)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: - Inline Shortcut Recorder
+
+    private func startRecording(for action: ShortcutActionID) {
+        stopRecording()
+        recordingAction = action
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Escape cancels recording
+            if event.keyCode == 53 && flags.isEmpty {
+                stopRecording()
+                return nil
+            }
+            let carbonMods = HotkeyManager.carbonModifiers(from: flags)
+            // Require at least one modifier key so normal typing isn't captured
+            guard carbonMods != 0 else {
+                NSSound.beep()
+                return nil
+            }
+            let combo = KeyCombo(keyCode: UInt32(event.keyCode), modifiers: carbonMods)
+            state.updateBinding(action, combo: combo)
+            stopRecording()
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let mon = keyMonitor {
+            NSEvent.removeMonitor(mon)
+            keyMonitor = nil
+        }
+        recordingAction = nil
+    }
+}

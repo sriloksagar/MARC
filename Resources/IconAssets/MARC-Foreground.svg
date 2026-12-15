@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>MARC Foreground Logo</title>
+  <g fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 480.00 330.00 L 480.00 694.00 A 182.00 182.00 0 0 1 480.00 330.00 Z"/>
+  </g>
+  <path d="M 352.00 480.00 L 388.00 480.00 L 434.00 426.00 L 434.00 598.00 L 388.00 544.00 L 352.00 544.00 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round"/>
+  <g fill="#FFFFFF">
+    <circle cx="480.00" cy="240.00" r="21.00"/>
+    <circle cx="320.12" cy="291.95" r="21.00"/>
+    <circle cx="221.31" cy="427.95" r="21.00"/>
+    <circle cx="221.31" cy="596.05" r="21.00"/>
+    <circle cx="320.12" cy="732.05" r="21.00"/>
+    <circle cx="480.00" cy="784.00" r="21.00"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round">
+    <path d="M 550.00 420.00 A 92.00 92.00 0 0 1 550.00 604.00"/>
+    <path d="M 550.00 330.00 A 182.00 182.00 0 0 1 550.00 694.00"/>
+    <path d="M 550.00 240.00 A 272.00 272.00 0 0 1 550.00 784.00"/>
+  </g>
+</svg>

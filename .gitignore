@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.swiftpm/
+build/
+dist/
+Resources/AppIcon.iconset/
+Shortcuts/.*.unsigned.shortcut
+*.unsigned.shortcut
+*.zip
+*.dmg

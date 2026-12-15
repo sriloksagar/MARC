@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>MARC Channel Dots</title>
+  <g fill="#FFFFFF">
+    <circle cx="480.00" cy="240.00" r="21.00"/>
+    <circle cx="320.12" cy="291.95" r="21.00"/>
+    <circle cx="221.31" cy="427.95" r="21.00"/>
+    <circle cx="221.31" cy="596.05" r="21.00"/>
+    <circle cx="320.12" cy="732.05" r="21.00"/>
+    <circle cx="480.00" cy="784.00" r="21.00"/>
+  </g>
+</svg>

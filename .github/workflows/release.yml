@@ -1,0 +1,41 @@
+name: Release MARC
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build MARC.app and CLI
+        run: |
+          swift build -c release
+          BIN_DIR="$(swift build -c release --show-bin-path)"
+          mkdir -p build/MARC.app/Contents/MacOS build/MARC.app/Contents/Resources
+          cp "$BIN_DIR/MARCApp" build/MARC.app/Contents/MacOS/MARCApp
+          cp "$BIN_DIR/marc" build/MARC.app/Contents/MacOS/marc
+          cp Resources/Info.plist build/MARC.app/Contents/Info.plist
+          cp Resources/AppIcon.icns build/MARC.app/Contents/Resources/AppIcon.icns
+          cp Resources/IconAssets/MARC-MenuBar*.png build/MARC.app/Contents/Resources/
+          printf "APPL????" > build/MARC.app/Contents/PkgInfo
+          xattr -cr build/MARC.app
+          codesign --force --deep --sign - build/MARC.app
+
+      - name: Package MARC.dmg
+        run: |
+          chmod +x scripts/package_dmg.sh
+          ./scripts/package_dmg.sh
+
+      - name: Upload DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/MARC.dmg
+          generate_release_notes: true
