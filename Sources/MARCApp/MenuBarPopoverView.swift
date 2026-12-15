@@ -35,8 +35,6 @@ public struct MenuBarPopoverView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            footerBar
         }
         .padding(14)
         .frame(width: state.popoverSize.width, height: state.popoverSize.height)
@@ -263,6 +261,7 @@ public struct MenuBarPopoverView: View {
 
             // Detect Audio Outputs button
             VStack(spacing: 4) {
+                let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
                 Button {
                     state.detectAudioOutputs()
                 } label: {
@@ -277,10 +276,20 @@ public struct MenuBarPopoverView: View {
                         Text(state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs")
                             .font(.system(size: 11.5, weight: .semibold))
                     }
+                    .foregroundStyle(Color.black.opacity(0.90))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(ledGreen.opacity(state.isDetecting ? 0.65 : 0.94))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
+                    )
+                    .shadow(color: ledGreen.opacity(0.32), radius: 5, y: 1)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .disabled(state.isDetecting)
 
                 if !state.discoverySummary.isEmpty {
@@ -734,27 +743,6 @@ public struct MenuBarPopoverView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
-    }
-
-    // MARK: - Footer
-
-    private var footerBar: some View {
-        HStack {
-            Text("⌃=/- Combined • ⌃./, Mac • ⌃9/8 Display")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-
-            Spacer()
-
-            Button("Quit") {
-                NSApp.terminate(nil)
-            }
-            .controlSize(.small)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.top, 2)
     }
 
     // MARK: - Inline Shortcut Recorder
