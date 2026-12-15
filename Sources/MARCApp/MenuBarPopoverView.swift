@@ -113,60 +113,89 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        VStack(spacing: 10) {
-            // Bounded Box 1: Combined Volume
-            VolumeBarSlider(
-                title: "Combined Volume",
-                subtitle: nil,
-                icon: "speaker.wave.3.fill",
-                useMARCLogo: true,
-                value: state.combinedVolume,
-                isMuted: state.combinedMuted,
-                isAvailable: state.endpoints.contains(where: { $0.isControllable }),
-                isLocked: false,
-                accentColor: .accentColor,
-                onChange: { val, editing in
-                    state.setCombinedSlider(val, isEditing: editing)
-                },
-                onToggleMute: {
-                    state.toggleCombinedMute()
-                }
-            )
+        let faderHeight = max(145, min(195, state.popoverSize.height - 325))
+        let rightFaderHeight = max(115, faderHeight - 32)
+        let leftBoxWidth = max(100, min(118, round(state.popoverSize.width * 0.255)))
+        let isLocked = !state.balanceMode.allowsIndividualControl
 
-            // Bounded Box 2: Audio Mode Picker + Individual Sliders
-            let isLocked = !state.balanceMode.allowsIndividualControl
-            VStack(spacing: 10) {
-                Picker("", selection: Binding(
-                    get: { state.balanceMode },
-                    set: { state.setBalanceMode($0) }
-                )) {
-                    ForEach(BalanceMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
+        return VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                // Bounded Box 1 (Left): Combined Volume vertical fader
+                VStack {
+                    VerticalMixerFader(
+                        title: "Combined Volume",
+                        subtitle: nil,
+                        icon: "speaker.wave.3.fill",
+                        useMARCLogo: true,
+                        value: state.combinedVolume,
+                        isMuted: state.combinedMuted,
+                        isAvailable: state.endpoints.contains(where: { $0.isControllable }),
+                        isLocked: false,
+                        trackHeight: faderHeight,
+                        accentColor: .accentColor,
+                        onChange: { val, editing in
+                            state.setCombinedSlider(val, isEditing: editing)
+                        },
+                        onToggleMute: {
+                            state.toggleCombinedMute()
+                        }
+                    )
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 8)
+                .frame(width: leftBoxWidth)
+                .frame(maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                )
+
+                // Bounded Box 2 (Right): Audio Modes + Side-by-Side Vertical Faders
+                VStack(spacing: 10) {
+                    Picker("", selection: Binding(
+                        get: { state.balanceMode },
+                        set: { state.setBalanceMode($0) }
+                    )) {
+                        ForEach(BalanceMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    if state.endpoints.isEmpty {
+                        Spacer()
+                        Text("No permitted audio outputs detected.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
+                        Spacer()
+                    } else if state.endpoints.count > 3 {
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            endpointList(isLocked: isLocked, trackHeight: rightFaderHeight)
+                        }
+                    } else {
+                        endpointList(isLocked: isLocked, trackHeight: rightFaderHeight)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                if state.endpoints.isEmpty {
-                    Text("No permitted audio outputs detected. Click \"Detect Audio Outputs\" below.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    endpointList(isLocked: isLocked)
-                }
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                )
             }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-            )
+            .fixedSize(horizontal: false, vertical: true)
 
             if !state.excludedEndpoints.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -292,14 +321,15 @@ public struct MenuBarPopoverView: View {
         }
     }
 
-    private func endpointList(isLocked: Bool) -> some View {
-        VStack(spacing: 10) {
+    private func endpointList(isLocked: Bool, trackHeight: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 8) {
             ForEach(Array(state.endpoints.enumerated()), id: \.element.id) { index, ep in
                 if index > 0 {
                     Divider()
-                        .opacity(0.4)
+                        .opacity(0.35)
+                        .padding(.vertical, 8)
                 }
-                VolumeBarSlider(
+                VerticalMixerFader(
                     title: ep.name,
                     subtitle: ep.subtitle,
                     icon: ep.role.defaultSymbol,
@@ -307,7 +337,7 @@ public struct MenuBarPopoverView: View {
                     isMuted: ep.isMuted,
                     isAvailable: ep.isControllable,
                     isLocked: isLocked,
-                    embedded: true,
+                    trackHeight: trackHeight,
                     accentColor: accentColor(for: ep.role),
                     onChange: { val, editing in
                         state.setEndpointSlider(id: ep.id, value: val, isEditing: editing)
@@ -316,6 +346,7 @@ public struct MenuBarPopoverView: View {
                         state.toggleEndpointMute(id: ep.id)
                     }
                 )
+                .frame(maxWidth: .infinity)
             }
         }
     }
