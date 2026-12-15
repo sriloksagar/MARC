@@ -241,10 +241,18 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "keyboard.badge.ellipsis")
                         .foregroundStyle(.orange)
-                    Text("Accessibility trust needed for F10/F11/F12. (If MARC is listed, remove it with – and re-add.)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accessibility trust needed for F10/F11/F12.")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Text("(If MARC is listed, remove it with – and re-add.)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
                     Spacer()
                     Button("Settings") {
                         state.openAccessibilitySettings()
