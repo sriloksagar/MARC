@@ -269,36 +269,14 @@ public struct MenuBarPopoverView: View {
 
             // Detect Audio Outputs button
             VStack(spacing: 4) {
-                let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
-                Button {
+                brightGreenActionButton(
+                    title: state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs",
+                    systemImage: "waveform.badge.magnifyingglass",
+                    isBusy: state.isDetecting,
+                    isDisabled: state.isDetecting
+                ) {
                     state.detectAudioOutputs()
-                } label: {
-                    HStack(spacing: 6) {
-                        if state.isDetecting {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "waveform.badge.magnifyingglass")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        Text(state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.black.opacity(0.90))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(ledGreen.opacity(state.isDetecting ? 0.65 : 0.94))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                    )
-                    .shadow(color: ledGreen.opacity(0.32), radius: 5, y: 1)
                 }
-                .buttonStyle(.plain)
-                .disabled(state.isDetecting)
 
                 if !state.discoverySummary.isEmpty {
                     Text(state.discoverySummary)
@@ -340,6 +318,43 @@ public struct MenuBarPopoverView: View {
         }
     }
 
+    private func brightGreenActionButton(
+        title: String,
+        systemImage: String,
+        isBusy: Bool,
+        isDisabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(Color.black.opacity(0.90))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(ledGreen.opacity(isDisabled ? 0.55 : 0.94))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
+            )
+            .shadow(color: ledGreen.opacity(isDisabled ? 0.12 : 0.32), radius: 5, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+    }
+
     private func accentColor(for role: EndpointRole) -> Color {
         switch role {
         case .nearFieldCenter: return .blue
@@ -356,7 +371,7 @@ public struct MenuBarPopoverView: View {
             // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Source Arrangement")
+                    Text("Stereo Arrangement")
                         .font(.system(size: 12, weight: .semibold))
                     Spacer()
                     Picker("", selection: Binding(
@@ -383,25 +398,14 @@ public struct MenuBarPopoverView: View {
                         Spacer()
                     }
 
-                    Button {
+                    brightGreenActionButton(
+                        title: state.isAcousticScanning ? "Scanning Speakers…" : "Detect Audio Sources",
+                        systemImage: "waveform.and.mic",
+                        isBusy: state.isAcousticScanning,
+                        isDisabled: state.isAcousticScanning || state.endpoints.isEmpty
+                    ) {
                         state.runAcousticSpatialScan()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if state.isAcousticScanning {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Image(systemName: "waveform.and.mic")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            Text(state.isAcousticScanning ? "Scanning Speakers…" : "Detect Audio Sources")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(state.isAcousticScanning || state.endpoints.isEmpty)
 
                     if !state.acousticStatusMessage.isEmpty {
                         Text(state.acousticStatusMessage)
