@@ -235,11 +235,13 @@ public struct VerticalMixerFader: View {
         isAvailable && !isLocked
     }
 
+    private let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
+
     public var body: some View {
         let clamped = min(max(value, 0.0), 1.0)
         let activeLevel = isMuted ? 0.0 : clamped
 
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             // Top percentage readout + lock indicator
             HStack(spacing: 3) {
                 if isLocked && isAvailable {
@@ -252,18 +254,6 @@ public struct VerticalMixerFader: View {
                     .foregroundStyle(isMuted || !isAvailable ? .secondary : .primary)
             }
             .frame(height: 15)
-
-            // 5 hardware-style vertical LED indicator dots (top = 100%, bottom = 20%)
-            VStack(spacing: 4) {
-                ForEach((0..<5).reversed(), id: \.self) { idx in
-                    let threshold = Double(idx + 1) * 0.19 - 0.05 // 0.14, 0.33, 0.52, 0.71, 0.90
-                    let lit = isAvailable && !isMuted && activeLevel >= threshold
-                    Circle()
-                        .fill(lit ? accentColor.opacity(0.95) : Color.primary.opacity(0.16))
-                        .frame(width: 4.5, height: 4.5)
-                        .shadow(color: lit ? accentColor.opacity(0.55) : .clear, radius: 2)
-                }
-            }
 
             // Recessed vertical fader slot + tactile white circular knob
             GeometryReader { geo in
@@ -283,7 +273,7 @@ public struct VerticalMixerFader: View {
                                 .strokeBorder(Color.white.opacity((isHovering || isDragging) && isInteractive ? 0.18 : 0.09), lineWidth: 0.75)
                         )
 
-                    // Bottom-up colored level bar inside groove
+                    // Bottom-up bright green / accent level bar inside groove
                     VStack {
                         Spacer(minLength: 0)
                         Capsule()
@@ -342,40 +332,60 @@ public struct VerticalMixerFader: View {
             }
             .frame(width: 34, height: trackHeight)
 
-            // Mute button
-            Button(action: onToggleMute) {
-                Group {
-                    if useMARCLogo,
-                       let nsImg = Bundle.main.image(forResource: NSImage.Name(isMuted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
-                        Image(nsImage: nsImg)
-                            .renderingMode(.template)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 14, height: 14)
-                    } else {
-                        Image(systemName: isMuted ? mutedIcon : icon)
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
-                .frame(width: 26, height: 26)
-                .background(
-                    Circle()
-                        .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!isInteractive)
-            .help(isLocked ? "Switch to Custom to edit individually" : (isMuted ? "Unmute \(title)" : "Mute \(title)"))
+            // Semi-circle of bright green hardware LED dots wrapping over the mute button (directly on top of device name)
+            ZStack {
+                ForEach(0..<7, id: \.self) { idx in
+                    let angleDeg = -168.0 + Double(idx) * 26.0 // -168° (left) -> -90° (top) -> -12° (right)
+                    let rad = angleDeg * Double.pi / 180.0
+                    let arcR: CGFloat = 19.5
+                    let threshold = 0.05 + Double(idx) * 0.145
+                    let lit = isAvailable && !isMuted && activeLevel >= threshold
 
-            // Source name at bottom
+                    Circle()
+                        .fill(lit ? ledGreen : Color.primary.opacity(0.18))
+                        .frame(width: 4.5, height: 4.5)
+                        .shadow(color: lit ? ledGreen.opacity(0.75) : .clear, radius: 2.5)
+                        .position(
+                            x: 24.0 + arcR * CGFloat(cos(rad)),
+                            y: 25.0 + arcR * CGFloat(sin(rad))
+                        )
+                }
+
+                Button(action: onToggleMute) {
+                    Group {
+                        if useMARCLogo,
+                           let nsImg = Bundle.main.image(forResource: NSImage.Name(isMuted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
+                            Image(nsImage: nsImg)
+                                .renderingMode(.template)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 13, height: 13)
+                        } else {
+                            Image(systemName: isMuted ? mutedIcon : icon)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        Circle()
+                            .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!isInteractive)
+                .position(x: 24, y: 25)
+                .help(isLocked ? "Switch to Custom to edit individually" : (isMuted ? "Unmute \(title)" : "Mute \(title)"))
+            }
+            .frame(width: 48, height: 38)
+
+            // Fixed-height bottom device name + capability label so every slider aligns identically
             VStack(spacing: 1) {
                 Text(title)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(isAvailable ? .primary : .secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -384,7 +394,7 @@ public struct VerticalMixerFader: View {
                         .lineLimit(1)
                 }
             }
-            .frame(minHeight: 28, alignment: .top)
+            .frame(height: 38, alignment: .top)
         }
         .opacity(isLocked ? 0.85 : 1.0)
         .onHover { hovering in

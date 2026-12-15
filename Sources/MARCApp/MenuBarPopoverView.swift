@@ -113,18 +113,19 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        let faderHeight = max(145, min(195, state.popoverSize.height - 325))
-        let rightFaderHeight = max(115, faderHeight - 32)
-        let leftBoxWidth = max(100, min(118, round(state.popoverSize.width * 0.255)))
+        let faderHeight = max(148, min(198, state.popoverSize.height - 320))
+        let rightFaderHeight = max(116, faderHeight - 32)
+        let leftBoxWidth = max(104, min(122, round(state.popoverSize.width * 0.265)))
         let isLocked = !state.balanceMode.allowsIndividualControl
 
         return VStack(spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 10) {
                 // Bounded Box 1 (Left): Combined Volume vertical fader
-                VStack {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
                     VerticalMixerFader(
                         title: "Combined Volume",
-                        subtitle: nil,
+                        subtitle: "Multi-Output",
                         icon: "speaker.wave.3.fill",
                         useMARCLogo: true,
                         value: state.combinedVolume,
@@ -167,6 +168,7 @@ public struct MenuBarPopoverView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
+                    .frame(height: 22)
 
                     if state.endpoints.isEmpty {
                         Spacer()
