@@ -1,5 +1,6 @@
 import Foundation
 import CoreAudio
+import AudioToolbox
 
 public struct AudioDeviceInfo: Identifiable, Equatable, Sendable {
     public let id: AudioDeviceID
@@ -212,6 +213,91 @@ public final class CoreAudioController: @unchecked Sendable {
         }
         var val: UInt32 = muted ? 1 : 0
         return AudioObjectSetPropertyData(deviceID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &val) == noErr
+    }
+
+    // MARK: - Stereo L/R Balance & Input Discovery
+
+    public func supportsBalance(deviceID: AudioDeviceID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &addr) {
+            var settable: DarwinBoolean = false
+            if AudioObjectIsPropertySettable(deviceID, &addr, &settable) == noErr, settable.boolValue {
+                return true
+            }
+        }
+        return supportsPerChannelVolume(deviceID)
+    }
+
+    /// Sets Left/Right balance (0.0 = full Left, 0.5 = Center, 1.0 = full Right).
+    @discardableResult
+    public func setBalance(deviceID: AudioDeviceID, balance: Double, baseVolume: Double? = nil) -> Bool {
+        let clamped = Float32(min(max(balance, 0.0), 1.0))
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &addr) {
+            var settable: DarwinBoolean = false
+            if AudioObjectIsPropertySettable(deviceID, &addr, &settable) == noErr, settable.boolValue {
+                var val = clamped
+                if AudioObjectSetPropertyData(deviceID, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &val) == noErr {
+                    return true
+                }
+            }
+        }
+
+        // Fallback for stereo devices with independent Ch 1 (Left) & Ch 2 (Right) volume scalars
+        if supportsPerChannelVolume(deviceID) {
+            let base = Float32(min(max(baseVolume ?? (getVolume(deviceID: deviceID) ?? 0.5), 0.0), 1.0))
+            let leftGain = clamped <= 0.5 ? Float32(1.0) : max(0.0, (1.0 - clamped) * 2.0)
+            let rightGain = clamped >= 0.5 ? Float32(1.0) : max(0.0, clamped * 2.0)
+            let s1 = setScalarVolume(deviceID, element: 1, value: base * leftGain)
+            let s2 = setScalarVolume(deviceID, element: 2, value: base * rightGain)
+            return s1 || s2
+        }
+        return false
+    }
+
+    public func defaultInputDeviceInfo() -> (id: AudioDeviceID, name: String, channels: Int)? {
+        guard let inID = getUInt32Property(AudioObjectID(kAudioObjectSystemObject), selector: kAudioHardwarePropertyDefaultInputDevice),
+              inID != 0 else {
+            return nil
+        }
+        let ch = inputChannelCount(inID)
+        guard ch > 0 else { return nil }
+        let name = getStringProperty(inID, selector: kAudioObjectPropertyName) ?? "Microphone"
+        return (inID, name, ch)
+    }
+
+    private func supportsPerChannelVolume(_ id: AudioDeviceID) -> Bool {
+        var addr1 = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: 1)
+        var addr2 = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: 2)
+        guard AudioObjectHasProperty(id, &addr1), AudioObjectHasProperty(id, &addr2) else { return false }
+        var s1: DarwinBoolean = false
+        var s2: DarwinBoolean = false
+        return AudioObjectIsPropertySettable(id, &addr1, &s1) == noErr && s1.boolValue
+            && AudioObjectIsPropertySettable(id, &addr2, &s2) == noErr && s2.boolValue
+    }
+
+    private func inputChannelCount(_ id: AudioDeviceID) -> Int {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { buf.deallocate() }
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, buf) == noErr else { return 0 }
+        let abl = buf.assumingMemoryBound(to: AudioBufferList.self)
+        let list = UnsafeMutableAudioBufferListPointer(abl)
+        return list.reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
     // MARK: - Listeners (C function pointers, zero block leaks)

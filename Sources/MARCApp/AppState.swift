@@ -59,6 +59,12 @@ public final class AppState: ObservableObject {
     @Published public var defaultOutputID: AudioDeviceID = 0
 
     @Published public var balanceMode: BalanceMode = .stereoMix
+    @Published public var spatialMode: SpatialArrangementMode = .manual
+    @Published public var spatialPlacements: [String: SpatialPlacement] = [:]
+    @Published public var isAcousticScanning: Bool = false
+    @Published public var acousticStatusMessage: String = ""
+    @Published public var availableMicLabel: String = "Checking microphone…"
+
     @Published public var magicKeysEnabled: Bool = true
     @Published public var magicKeysOnlyForMultiOutput: Bool = true
     @Published public var accessibilityGranted: Bool = false
@@ -103,6 +109,7 @@ public final class AppState: ObservableObject {
     public func refreshAll(probeDDC: Bool = true) {
         outputDevices = engine.coreAudio.allOutputDevices()
         defaultOutputID = engine.coreAudio.defaultOutputDeviceID() ?? 0
+        refreshInputStatus()
 
         if !probeDDC {
             let snapFast = engine.detectAndReadSnapshot(probeDDC: false)
@@ -451,6 +458,108 @@ public final class AppState: ObservableObject {
         }
     }
 
+    private func refreshInputStatus() {
+        if let mic = engine.coreAudio.defaultInputDeviceInfo() {
+            availableMicLabel = "\(mic.name) (\(mic.channels)ch)"
+        } else {
+            availableMicLabel = "No microphone detected"
+        }
+    }
+
+    // MARK: - Spatial Arrangement (Automatic & Manual 5-Key)
+
+    public func setSpatialMode(_ mode: SpatialArrangementMode) {
+        spatialMode = mode
+        engine.setSpatialMode(mode)
+        refreshInputStatus()
+    }
+
+    public func setSpatialDirection(endpointID: String, direction: SpatialDirection) {
+        var placement = spatialPlacements[endpointID] ?? .default
+        placement.direction = direction
+        spatialPlacements[endpointID] = placement
+        let applied = engine.setSpatialPlacement(
+            endpointID: endpointID,
+            placement: placement,
+            endpoints: endpoints,
+            currentCombined: combinedVolume,
+            syncDDC: false
+        )
+        applyUpdatedEndpointVolumes(applied)
+    }
+
+    public func setSpatialDistance(endpointID: String, distance: SpatialDistance) {
+        var placement = spatialPlacements[endpointID] ?? .default
+        placement.distance = distance
+        spatialPlacements[endpointID] = placement
+        let applied = engine.setSpatialPlacement(
+            endpointID: endpointID,
+            placement: placement,
+            endpoints: endpoints,
+            currentCombined: combinedVolume,
+            syncDDC: false
+        )
+        applyUpdatedEndpointVolumes(applied)
+    }
+
+    public func runAcousticSpatialScan() {
+        guard !isAcousticScanning else { return }
+        isAcousticScanning = true
+        acousticStatusMessage = "Preparing acoustic scan…"
+        refreshInputStatus()
+
+        let currentEndpoints = endpoints
+        let existing = spatialPlacements
+        let eng = engine
+        let combinedNow = combinedVolume
+
+        Task {
+            let report = await eng.acousticLocator.runScan(
+                endpoints: currentEndpoints,
+                existingPlacements: existing
+            ) { statusText in
+                Task { @MainActor in
+                    self.acousticStatusMessage = statusText
+                }
+            }
+
+            await MainActor.run {
+                self.isAcousticScanning = false
+                self.acousticStatusMessage = report.message
+                if report.success {
+                    self.spatialMode = .automatic
+                    for res in report.results {
+                        self.spatialPlacements[res.endpointID] = res.placement
+                    }
+                    let applied = eng.applyAcousticScanResults(
+                        report,
+                        endpoints: self.endpoints,
+                        currentCombined: combinedNow,
+                        syncDDC: true
+                    )
+                    self.applyUpdatedEndpointVolumes(applied)
+                }
+            }
+        }
+    }
+
+    private func applyUpdatedEndpointVolumes(_ applied: [String: Double]) {
+        guard !applied.isEmpty else { return }
+        for idx in endpoints.indices {
+            let id = endpoints[idx].id
+            if let val = applied[id] {
+                endpoints[idx].volume = val
+                if let maxDDC = endpoints[idx].maxDDCVolume {
+                    endpoints[idx].rawDDCVolume = Int(round(val * Double(max(maxDDC, 1))))
+                }
+                if val > 0.001 {
+                    endpoints[idx].isMuted = false
+                }
+            }
+        }
+        recomputeCombinedDisplay()
+    }
+
     public func toggleLaunchAtLogin(_ enable: Bool) {
         do {
             if enable {
@@ -478,6 +587,10 @@ public final class AppState: ObservableObject {
         if defaults.object(forKey: showHUDKey) != nil {
             showHUD = defaults.bool(forKey: showHUDKey)
         }
+        let cfg = VolumeStateStore.load()
+        spatialMode = cfg.spatialMode
+        spatialPlacements = cfg.spatialPlacements
+        refreshInputStatus()
         if let data = defaults.data(forKey: bindingsKey),
            let decoded = try? JSONDecoder().decode([ShortcutActionID: KeyCombo].self, from: data) {
             bindings = decoded

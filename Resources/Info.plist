@@ -28,6 +28,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>MARC uses your microphone to measure speaker distance and left/center/right placement during Automatic Spatial Audio calibration.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

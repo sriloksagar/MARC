@@ -25,6 +25,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     public let coreAudio: CoreAudioController
     public let ddcManager: DDCDisplayManager
     public let discovery: DeviceDiscoveryEngine
+    public let acousticLocator: AcousticLocator
 
     public init(
         coreAudio: CoreAudioController = CoreAudioController(),
@@ -33,6 +34,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         self.coreAudio = coreAudio
         self.ddcManager = ddcManager
         self.discovery = DeviceDiscoveryEngine(coreAudio: coreAudio, ddcManager: ddcManager)
+        self.acousticLocator = AcousticLocator(coreAudio: coreAudio, ddcManager: ddcManager)
     }
 
     // MARK: - Discovery & Snapshot
@@ -188,50 +190,71 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     ) -> Double {
         let hasExternalFullRange = allEndpoints.contains { $0.role == .externalFullRange }
         let hasBuiltInCenter = allEndpoints.contains { $0.role == .nearFieldCenter }
+        let placement = config.spatialPlacements[ep.id] ?? .default
 
+        // Check if any controllable speaker is explicitly placed at Center (useful for Voice routing)
+        let centeredSpeakerIDs = Set(allEndpoints.filter {
+            (config.spatialPlacements[$0.id]?.direction ?? .center).isCenteredHorizontally
+        }.map { $0.id })
+
+        let base: Double
         switch mode {
         case .flat:
-            return clamp01(fallbackLevel)
+            base = clamp01(fallbackLevel)
 
         case .stereoMix:
-            // Tailored Stereo-Mix: 75% primary/Mac, 45% Display (or 75% external full-range, 45% display, 30% built-in)
             if hasExternalFullRange {
                 switch ep.role {
-                case .externalFullRange: return 0.75
-                case .displayStereo:     return 0.45
-                case .bluetoothSpeaker:  return 0.55
-                case .nearFieldCenter:   return 0.30
+                case .externalFullRange: base = 0.75
+                case .displayStereo:     base = 0.45
+                case .bluetoothSpeaker:  base = 0.55
+                case .nearFieldCenter:   base = 0.30
                 }
             } else {
                 switch ep.role {
-                case .nearFieldCenter:   return 0.75
-                case .displayStereo:     return 0.45
-                case .bluetoothSpeaker:  return 0.55
-                case .externalFullRange: return 0.75
+                case .nearFieldCenter:   base = 0.75
+                case .displayStereo:     base = 0.45
+                case .bluetoothSpeaker:  base = 0.55
+                case .externalFullRange: base = 0.75
                 }
             }
 
         case .voice:
-            if hasBuiltInCenter {
+            // Prefer centered near-field speaker; if Mac was moved Left/Right while Display is Center, favor Center!
+            if !centeredSpeakerIDs.isEmpty && centeredSpeakerIDs.count < allEndpoints.count {
+                base = centeredSpeakerIDs.contains(ep.id) ? 0.80 : 0.22
+            } else if hasBuiltInCenter {
                 switch ep.role {
-                case .nearFieldCenter:   return 0.80
-                case .displayStereo:     return 0.20
-                case .externalFullRange: return 0.25
-                case .bluetoothSpeaker:  return 0.20
+                case .nearFieldCenter:   base = 0.80
+                case .displayStereo:     base = 0.20
+                case .externalFullRange: base = 0.25
+                case .bluetoothSpeaker:  base = 0.20
                 }
             } else if hasExternalFullRange {
                 let firstExtID = allEndpoints.first(where: { $0.role == .externalFullRange })?.id
-                if ep.id == firstExtID {
-                    return 0.80
-                }
-                return 0.25
+                base = (ep.id == firstExtID) ? 0.80 : 0.25
             } else {
-                return 0.65
+                base = 0.65
             }
 
         case .custom:
             return clamp01(config.customLevels[ep.id] ?? ep.volume)
         }
+
+        // Apply physical spatial compensation (distance Close/Far + Up/Down height)
+        var adjusted = base + placement.distance.gainAdjustment
+        switch placement.direction {
+        case .up:   adjusted += 0.04
+        case .down: adjusted -= 0.04
+        case .left, .right:
+            // Off-center speaker gets mild trim in Stereo-Mix if paired with a centered speaker
+            if mode == .stereoMix && !centeredSpeakerIDs.isEmpty {
+                adjusted -= 0.05
+            }
+        case .center:
+            break
+        }
+        return clamp01(adjusted)
     }
 
     // MARK: - Mapping Math
@@ -346,7 +369,85 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
                 }
             }
         }
+        applySpatialBalance(endpoints: active, config: cfg)
         return targets
+    }
+
+    // MARK: - Spatial Placement & L/R Balance
+
+    public func setSpatialMode(_ mode: SpatialArrangementMode) {
+        var cfg = VolumeStateStore.load()
+        cfg.spatialMode = mode
+        VolumeStateStore.save(cfg)
+    }
+
+    @discardableResult
+    public func setSpatialPlacement(
+        endpointID: String,
+        placement: SpatialPlacement,
+        endpoints: [AudioEndpoint],
+        currentCombined: Double,
+        syncDDC: Bool = false
+    ) -> [String: Double] {
+        var cfg = VolumeStateStore.load()
+        cfg.spatialPlacements[endpointID] = placement
+        VolumeStateStore.save(cfg)
+
+        let active = activeEndpoints(from: endpoints)
+        applySpatialBalance(endpoints: active, config: cfg)
+        if cfg.balanceMode != .custom {
+            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
+        }
+        return [:]
+    }
+
+    @discardableResult
+    public func applyAcousticScanResults(
+        _ report: AcousticScanReport,
+        endpoints: [AudioEndpoint],
+        currentCombined: Double,
+        syncDDC: Bool = false
+    ) -> [String: Double] {
+        var cfg = VolumeStateStore.load()
+        cfg.spatialMode = .automatic
+        for res in report.results {
+            cfg.spatialPlacements[res.endpointID] = res.placement
+        }
+        VolumeStateStore.save(cfg)
+
+        let active = activeEndpoints(from: endpoints)
+        applySpatialBalance(endpoints: active, config: cfg)
+        if cfg.balanceMode != .custom {
+            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
+        }
+        return [:]
+    }
+
+    /// Adjusts Left/Right stereo balance on CoreAudio balance-capable devices based on spatial placement.
+    public func applySpatialBalance(endpoints: [AudioEndpoint], config: SharedVolumeConfig) {
+        let active = activeEndpoints(from: endpoints)
+        guard !active.isEmpty else { return }
+
+        // Net horizontal bias from off-center devices (-1 = Left heavy, +1 = Right heavy)
+        let netPan = active.reduce(0.0) { acc, ep in
+            let p = config.spatialPlacements[ep.id] ?? .default
+            return acc + p.direction.panX
+        } / Double(active.count)
+
+        for ep in active where ep.controlKind == .coreAudio {
+            guard coreAudio.supportsBalance(deviceID: ep.coreAudioID) else { continue }
+            let p = config.spatialPlacements[ep.id] ?? .default
+            let targetBalance: Double
+            if p.direction == .left {
+                targetBalance = 0.25 // Emphasize Left channel on a left-positioned stereo speaker
+            } else if p.direction == .right {
+                targetBalance = 0.75 // Emphasize Right channel on a right-positioned stereo speaker
+            } else {
+                // Centered stereo speaker compensates opposite to any off-center mono speaker
+                targetBalance = min(max(0.50 - netPan * 0.25, 0.15), 0.85)
+            }
+            coreAudio.setBalance(deviceID: ep.coreAudioID, balance: targetBalance, baseVolume: ep.volume)
+        }
     }
 
     // MARK: - Individual Endpoint Controls (Custom Mode)

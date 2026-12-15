@@ -40,6 +40,7 @@ When you combine your built-in Mac speakers and an external monitor (such as a *
     - **Voice** — Mac `80%` • Display `20%` (centered vocal clarity)
     - **Custom** — Unlocks individual device sliders & mute buttons (locked in preset modes to prevent drift)
   - **"Detect Audio Outputs" & Auto Multi-Output**: Scans CoreAudio, `IOBluetooth`, and Apple Silicon DDC/CI (`VCP 0x62` / `0x8D`), excludes headphones (`3.5mm`, Bluetooth, USB headsets) with manual override support, automatically creates **`MARC Multi-Output`** if you haven't set up a Multi-Output Device in Audio MIDI Setup yet, and recalibrates profile ratios for your connected speakers
+  - **Spatial Arrangement (`Automatic` & `Manual`)**: Arrange each speaker using **5 directional keys** (`Left`, `Up`, `Center`, `Down`, `Right`) and **Distance** (`Close`, `Normal`, `Far`)—or run **Automatic** acoustic sweeps across each speaker one-by-one using your microphone (`AVAudioEngine` + `Accelerate` DSP) to calibrate mix levels and Left/Right stereo balance automatically
   - Active audio output switcher & on-screen translucent Volume HUD
 - **2-Key Global Shortcuts** (work immediately, no Accessibility permission required, fully customizable):
   - **Combined**: `⌃=` (Up) · `⌃-` (Down) · `⌃0` (Mute)
