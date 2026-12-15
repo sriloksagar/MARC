@@ -60,7 +60,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             if changed {
                 let vals = controllable.compactMap { cfg.anchorLevels[$0.id] }
                 if !vals.isEmpty {
-                    cfg.anchorMaster = clampMaster(vals.reduce(0, +) / Double(vals.count))
+                    cfg.anchorMaster = clampMaster(vals.max() ?? 0.60)
                 }
                 VolumeStateStore.save(cfg)
             }
@@ -135,7 +135,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             for (id, lvl) in computed {
                 cfg.anchorLevels[id] = lvl
             }
-            cfg.anchorMaster = clampMaster(computed.values.reduce(0, +) / Double(computed.count))
+            cfg.anchorMaster = clampMaster(computed.values.max() ?? 0.60)
             VolumeStateStore.save(cfg)
         }
 
@@ -253,50 +253,52 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
 
     // MARK: - Mapping Math
 
-    public func mapMasterToDevice(master: Double, anchorMaster: Double, anchorDevice: Double) -> Double {
+    public func mapMasterToDevice(
+        master: Double,
+        anchorMaster: Double,
+        anchorDevice: Double,
+        topDevice: Double = 1.0
+    ) -> Double {
         let m = clamp01(master)
         let aM = clamp01(anchorMaster)
         let aD = clamp01(anchorDevice)
+        let top = clamp01(max(topDevice, aD))
 
         if aM <= 0.001 { return m }
         if aM >= 0.999 { return m * aD }
         if m <= aM {
             return clamp01(aD * (m / aM))
         } else {
-            return clamp01(aD + (1.0 - aD) * ((m - aM) / (1.0 - aM)))
+            return clamp01(aD + (top - aD) * ((m - aM) / (1.0 - aM)))
         }
+    }
+
+    /// Computes each endpoint's linear scale ratio relative to the loudest anchored speaker
+    /// so presets (Stereo-Mix 75:45, Voice 80:20, Custom) keep their exact mix all the way to 100%.
+    private func proportionalRatios(for endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> [String: Double] {
+        guard config.balanceMode != .flat else {
+            return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, 1.0) })
+        }
+        let anchors = endpoints.map { ($0.id, clamp01(config.anchorLevels[$0.id] ?? $0.volume)) }
+        let maxAnchor = anchors.map(\.1).max() ?? 0.0
+        guard maxAnchor > 0.001 else {
+            return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, 1.0) })
+        }
+        return Dictionary(uniqueKeysWithValues: anchors.map { ($0.0, clamp01($0.1 / maxAnchor)) })
     }
 
     public func computeCombined(endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> Double {
         let active = activeEndpoints(from: endpoints)
         guard !active.isEmpty else { return 0.0 }
 
-        if config.balanceMode == .flat {
+        let ratios = proportionalRatios(for: active, config: config)
+        let ratioSum = active.reduce(0.0) { $0 + (ratios[$1.id] ?? 1.0) }
+        guard ratioSum > 0.001 else {
             let sum = active.reduce(0.0) { $0 + $1.volume }
             return clamp01(sum / Double(active.count))
         }
-
-        let aM = clamp01(config.anchorMaster)
-        var estimates: [Double] = []
-        for ep in active {
-            let anchorD = config.anchorLevels[ep.id] ?? ep.volume
-            estimates.append(inverseMap(device: ep.volume, anchorMaster: aM, anchorDevice: anchorD))
-        }
-        let sum = estimates.reduce(0.0, +)
-        return clamp01(sum / Double(estimates.count))
-    }
-
-    private func inverseMap(device: Double, anchorMaster: Double, anchorDevice: Double) -> Double {
-        let d = clamp01(device)
-        let aM = clamp01(anchorMaster)
-        let aD = clamp01(anchorDevice)
-        if d <= aD {
-            if aD <= 0.001 { return aM * d }
-            return clamp01(aM * (d / aD))
-        } else {
-            if (1.0 - aD) <= 0.001 { return aM }
-            return clamp01(aM + (1.0 - aM) * ((d - aD) / (1.0 - aD)))
-        }
+        let volSum = active.reduce(0.0) { $0 + $1.volume }
+        return clamp01(volSum / ratioSum)
     }
 
     // MARK: - Combined & Mode Controls
@@ -310,16 +312,11 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let m = clamp01(target)
         let cfg = VolumeStateStore.load()
         let active = activeEndpoints(from: endpoints)
+        let ratios = proportionalRatios(for: active, config: cfg)
         var applied: [String: Double] = [:]
 
         for ep in active {
-            let devTarget: Double
-            if cfg.balanceMode == .flat {
-                devTarget = m
-            } else {
-                let anchorD = cfg.anchorLevels[ep.id] ?? ep.volume
-                devTarget = mapMasterToDevice(master: m, anchorMaster: cfg.anchorMaster, anchorDevice: anchorD)
-            }
+            let devTarget = clamp01(m * (ratios[ep.id] ?? 1.0))
             applied[ep.id] = devTarget
             writeEndpointVolume(ep, volume: devTarget, syncDDC: syncDDC)
             if m > 0.001 && ep.isMuted {
@@ -351,7 +348,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             cfg.anchorLevels[id] = clamp01(val)
         }
         if !targets.isEmpty {
-            cfg.anchorMaster = clampMaster(targets.values.reduce(0, +) / Double(targets.count))
+            cfg.anchorMaster = clampMaster(targets.values.max() ?? 0.60)
         }
         VolumeStateStore.save(cfg)
 
@@ -468,7 +465,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
         let activeVals = active.map { $0.id == ep.id ? v : ($0.volume) }
         if !activeVals.isEmpty {
-            cfg.anchorMaster = clampMaster(activeVals.reduce(0, +) / Double(activeVals.count))
+            cfg.anchorMaster = clampMaster(activeVals.max() ?? 0.60)
         }
         VolumeStateStore.save(cfg)
     }
