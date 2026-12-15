@@ -241,18 +241,12 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             return clamp01(config.customLevels[ep.id] ?? ep.volume)
         }
 
-        // Apply physical spatial compensation (distance Close/Far + Up/Down height)
+        // Apply physical distance compensation (Close / Normal / Far)
+        // Up / Down / Center preserve exact preset levels (75% / 45%) when distance is Normal
         var adjusted = base + placement.distance.gainAdjustment
-        switch placement.direction {
-        case .up:   adjusted += 0.04
-        case .down: adjusted -= 0.04
-        case .left, .right:
-            // Off-center speaker gets mild trim in Stereo-Mix if paired with a centered speaker
-            if mode == .stereoMix && !centeredSpeakerIDs.isEmpty {
-                adjusted -= 0.05
-            }
-        case .center:
-            break
+        if (placement.direction == .left || placement.direction == .right),
+           mode == .stereoMix && !centeredSpeakerIDs.isEmpty {
+            adjusted -= 0.05
         }
         return clamp01(adjusted)
     }
