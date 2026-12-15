@@ -49,55 +49,12 @@ public struct MenuBarPopoverView: View {
 
     private var headerBar: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 8) {
+            HStack {
                 Text("MARC")
                     .font(.system(size: 15, weight: .bold))
                     .fixedSize()
 
                 Spacer()
-
-                Menu {
-                    ForEach(state.outputDevices) { dev in
-                        Button {
-                            state.selectOutputDevice(dev.id)
-                        } label: {
-                            HStack {
-                                Text(dev.name)
-                                if dev.id == state.defaultOutputID {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(state.isMultiOutputActive ? Color.green : Color.orange)
-                            .frame(width: 6, height: 6)
-                        Text(state.activeOutputName)
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                Button {
-                    state.refreshAll(probeDDC: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
-                }
-                .buttonStyle(.plain)
-                .help("Refresh Audio & DDC/CI")
             }
 
             Picker("", selection: $selectedTab) {
