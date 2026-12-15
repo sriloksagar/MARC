@@ -36,7 +36,7 @@ public struct MenuBarPopoverView: View {
             footerBar
         }
         .padding(14)
-        .frame(width: selectedTab == .spatial ? 426 : 350)
+        .frame(width: selectedTab == .spatial ? 466 : 350)
         .onDisappear {
             stopRecording()
         }
@@ -494,43 +494,12 @@ public struct MenuBarPopoverView: View {
             ? assigned.map { shortLabel($0.name) }.joined(separator: ", ")
             : "None"
 
-        return Menu {
-            if direction != .center && hasAssigned {
-                Button {
-                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                    for ep in assigned {
-                        state.setSpatialDirection(endpointID: ep.id, direction: .center)
-                    }
-                } label: {
-                    Text("None")
-                }
-                Divider()
-            }
-
-            if state.endpoints.isEmpty {
-                Text("No audio sources detected")
-            } else {
-                ForEach(state.endpoints) { ep in
-                    let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
-                    Button {
-                        if state.spatialMode != .manual {
-                            state.setSpatialMode(.manual)
-                        }
-                        state.setSpatialDirection(endpointID: ep.id, direction: direction)
-                    } label: {
-                        HStack {
-                            Text(ep.name)
-                            if currentDir == direction {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
+        return Button {
+            showSpatialMenu(for: direction, assigned: assigned)
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Text(direction.label)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -545,23 +514,69 @@ public struct MenuBarPopoverView: View {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 17, height: 17)
-                    .background(Circle().fill(Color.primary.opacity(0.11)))
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color.primary.opacity(0.12)))
             }
-            .padding(.horizontal, 9)
-            .frame(width: 120, height: 32)
+            .padding(.horizontal, 8)
+            .frame(width: 136, height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(hasAssigned ? slotColor.opacity(0.15) : Color.primary.opacity(0.06))
+                    .fill(hasAssigned ? slotColor.opacity(0.16) : Color.primary.opacity(0.065))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(hasAssigned ? slotColor.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: 0.75)
+                    .strokeBorder(hasAssigned ? slotColor.opacity(0.60) : Color.primary.opacity(0.14), lineWidth: 0.85)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
+    }
+
+    private func showSpatialMenu(for direction: SpatialDirection, assigned: [AudioEndpoint]) {
+        let menu = NSMenu(title: direction.label)
+
+        if direction != .center && !assigned.isEmpty {
+            let noneItem = NSMenuItem(title: "None", action: nil, keyEquivalent: "")
+            noneItem.representedObject = SpatialMenuAction(handler: { [weak state] in
+                guard let state else { return }
+                if state.spatialMode != .manual { state.setSpatialMode(.manual) }
+                for ep in assigned {
+                    state.setSpatialDirection(endpointID: ep.id, direction: .center)
+                }
+            })
+            noneItem.target = SpatialMenuTarget.shared
+            noneItem.action = #selector(SpatialMenuTarget.invoke(_:))
+            menu.addItem(noneItem)
+            menu.addItem(.separator())
+        }
+
+        if state.endpoints.isEmpty {
+            let emptyItem = NSMenuItem(title: "No audio sources detected", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            menu.addItem(emptyItem)
+        } else {
+            for ep in state.endpoints {
+                let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
+                let item = NSMenuItem(title: ep.name, action: #selector(SpatialMenuTarget.invoke(_:)), keyEquivalent: "")
+                item.target = SpatialMenuTarget.shared
+                item.state = (currentDir == direction) ? .on : .off
+                item.representedObject = SpatialMenuAction(handler: { [weak state] in
+                    guard let state else { return }
+                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
+                    state.setSpatialDirection(endpointID: ep.id, direction: direction)
+                })
+                menu.addItem(item)
+            }
+        }
+
+        if let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }),
+           let contentView = window.contentView {
+            let winPt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            let viewPt = contentView.convert(winPt, from: nil)
+            menu.popUp(positioning: nil, at: viewPt, in: contentView)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
 
     private func shortLabel(_ name: String) -> String {
@@ -769,5 +784,22 @@ public struct MenuBarPopoverView: View {
             keyMonitor = nil
         }
         recordingAction = nil
+    }
+}
+
+private final class SpatialMenuAction: NSObject {
+    let handler: @MainActor () -> Void
+    init(handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+    }
+}
+
+@MainActor
+private final class SpatialMenuTarget: NSObject {
+    static let shared = SpatialMenuTarget()
+
+    @objc func invoke(_ sender: NSMenuItem) {
+        guard let act = sender.representedObject as? SpatialMenuAction else { return }
+        act.handler()
     }
 }
