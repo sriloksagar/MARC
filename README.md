@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg">
+  <a href="https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg">
     <img src="https://img.shields.io/badge/Download-MARC.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download MARC.dmg" />
   </a>
 </p>
 
-> **Download:** [**MARC.dmg (Latest Release)**](https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg) — Apple Silicon (`arm64`), macOS 14+
+> **Download:** [**MARC.dmg (Direct Download)**](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg) · [GitHub Releases](https://github.com/sriloksagar/MARC/releases) — Apple Silicon (`arm64`), macOS 14+
 
 ---
 
@@ -57,7 +57,7 @@ When you combine your built-in Mac speakers and an external monitor (such as a *
 ## Installation
 
 ### Option 1: Install from `.dmg` (Recommended)
-1. Download [**`MARC.dmg`**](https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg).
+1. Download [**`MARC.dmg`**](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg) (or grab a tagged release from [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).
 2. Open `MARC.dmg` and drag **`MARC.app`** into **Applications**.
 3. *(Optional)* Copy the bundled `marc` binary to `~/.local/bin/marc` (or `/usr/local/bin/marc`) if you want CLI & Apple Shortcuts support, and double-click the `.shortcut` files in `Shortcuts/` to import them into **Shortcuts.app**.
 4. **First launch (unsigned/ad-hoc Gatekeeper note):** Since `MARC.app` is ad-hoc signed, macOS may block opening a browser-downloaded `.app`. Either go to **System Settings → Privacy & Security → Open Anyway**, or run:

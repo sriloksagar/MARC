@@ -2,9 +2,10 @@
 .build/
 .swiftpm/
 build/
-dist/
+dist/*
 Resources/AppIcon.iconset/
 Shortcuts/.*.unsigned.shortcut
 *.unsigned.shortcut
 *.zip
 *.dmg
+!dist/MARC.dmg
