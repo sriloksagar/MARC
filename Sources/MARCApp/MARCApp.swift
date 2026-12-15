@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        popover.contentSize = NSSize(width: appState.popoverSize.width, height: appState.popoverSize.height)
         popover.contentViewController = NSHostingController(rootView: MenuBarPopoverView(state: appState))
     }
 
@@ -56,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _, _ in
                 self?.updateStatusBarButton()
+            }
+            .store(in: &cancellables)
+
+        appState.$popoverSize
+            .receive(on: RunLoop.main)
+            .sink { [weak self] size in
+                self?.popover?.contentSize = NSSize(width: size.width, height: size.height)
             }
             .store(in: &cancellables)
     }
@@ -104,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown {
             closePopover()
         } else {
+            let activeScreen = sender.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+            appState.updatePopoverSize(for: activeScreen)
+            popover.contentSize = NSSize(width: appState.popoverSize.width, height: appState.popoverSize.height)
             appState.setPopoverOpen(true)
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)

@@ -59,6 +59,7 @@ public final class AppState: ObservableObject {
     @Published public var defaultOutputID: AudioDeviceID = 0
 
     @Published public var balanceMode: BalanceMode = .stereoMix
+    @Published public var popoverSize: CGSize = CGSize(width: 440, height: 500)
     @Published public var spatialMode: SpatialArrangementMode = .manual
     @Published public var spatialPlacements: [String: SpatialPlacement] = [:]
     @Published public var isAcousticScanning: Bool = false
@@ -87,6 +88,7 @@ public final class AppState: ObservableObject {
     private let showHUDKey = "com.srilok.marc.showHUD"
 
     public init() {
+        updatePopoverSize(for: NSScreen.main ?? NSScreen.screens.first)
         loadPreferences()
         setupCoreAudioCallbacks()
         setupDistributedNotifications()
@@ -558,6 +560,17 @@ public final class AppState: ObservableObject {
             }
         }
         recomputeCombinedDisplay()
+    }
+
+    public func updatePopoverSize(for screen: NSScreen?) {
+        let frame = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w = round(min(max(frame.width * 0.25, 390), 468))
+        let h = round(min(max(frame.height * 0.50, 460), 560))
+        let next = CGSize(width: w, height: h)
+        if popoverSize != next {
+            popoverSize = next
+        }
     }
 
     public func toggleLaunchAtLogin(_ enable: Bool) {

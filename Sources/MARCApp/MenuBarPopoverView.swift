@@ -24,19 +24,22 @@ public struct MenuBarPopoverView: View {
         VStack(spacing: 12) {
             headerBar
 
-            switch selectedTab {
-            case .volumes:
-                volumesSection
-            case .spatial:
-                spatialSection
-            case .shortcuts:
-                shortcutsSection
+            ScrollView(.vertical, showsIndicators: true) {
+                switch selectedTab {
+                case .volumes:
+                    volumesSection
+                case .spatial:
+                    spatialSection
+                case .shortcuts:
+                    shortcutsSection
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             footerBar
         }
         .padding(14)
-        .frame(width: selectedTab == .spatial ? 466 : 350)
+        .frame(width: state.popoverSize.width, height: state.popoverSize.height)
         .onDisappear {
             stopRecording()
         }
@@ -163,11 +166,6 @@ public struct MenuBarPopoverView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-            } else if state.endpoints.count > 3 {
-                ScrollView {
-                    endpointList(isLocked: isLocked)
-                }
-                .frame(maxHeight: 245)
             } else {
                 endpointList(isLocked: isLocked)
             }
@@ -493,6 +491,7 @@ public struct MenuBarPopoverView: View {
         let boxText = hasAssigned
             ? assigned.map { shortLabel($0.name) }.joined(separator: ", ")
             : "None"
+        let boxWidth = max(106, floor((state.popoverSize.width - 74) / 3))
 
         return Button {
             showSpatialMenu(for: direction, assigned: assigned)
@@ -518,7 +517,7 @@ public struct MenuBarPopoverView: View {
                     .background(Circle().fill(Color.primary.opacity(0.12)))
             }
             .padding(.horizontal, 8)
-            .frame(width: 136, height: 32)
+            .frame(width: boxWidth, height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(hasAssigned ? slotColor.opacity(0.16) : Color.primary.opacity(0.065))
@@ -588,8 +587,7 @@ public struct MenuBarPopoverView: View {
     // MARK: - Shortcuts Tab
 
     private var shortcutsSection: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: Binding(
                         get: { state.magicKeysEnabled },
@@ -681,8 +679,6 @@ public struct MenuBarPopoverView: View {
                 }
             }
         }
-        .frame(maxHeight: 330)
-    }
 
     private func shortcutGroupCard(title: String, actions: [ShortcutActionID]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
