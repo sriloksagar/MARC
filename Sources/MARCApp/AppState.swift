@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 import Combine
 import CoreAudio
 import ServiceManagement
@@ -47,6 +48,7 @@ public struct KeyCombo: Codable, Equatable {
 public final class AppState: ObservableObject {
     @Published public var combinedVolume: Double = 0.60
     @Published public var combinedMuted: Bool = false
+    @Published public var isPowerOn: Bool = true
 
     @Published public var endpoints: [AudioEndpoint] = []
     @Published public var excludedEndpoints: [AudioEndpoint] = []
@@ -233,6 +235,9 @@ public final class AppState: ObservableObject {
         combinedVolume = engine.computeCombined(endpoints: endpoints, config: cfg)
         let active = activeEndpoints()
         combinedMuted = !active.isEmpty && active.allSatisfy { $0.isMuted }
+        if !combinedMuted && !isPowerOn {
+            isPowerOn = true
+        }
     }
 
     private func activeEndpoints() -> [AudioEndpoint] {
@@ -263,6 +268,7 @@ public final class AppState: ObservableObject {
         combinedVolume = clamped
         if clamped > 0.001 {
             combinedMuted = false
+            isPowerOn = true
         }
 
         let applied = engine.setCombinedVolume(clamped, endpoints: endpoints, syncDDC: false)
@@ -283,11 +289,30 @@ public final class AppState: ObservableObject {
     public func toggleCombinedMute() {
         let next = !combinedMuted
         combinedMuted = next
+        if !next {
+            isPowerOn = true
+        }
         let activeIDs = Set(activeEndpoints().map { $0.id })
         for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
             endpoints[idx].isMuted = next
         }
         engine.setCombinedMute(next, endpoints: endpoints, syncDDC: false)
+    }
+
+    public func performPowerHaptic() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
+
+    public func togglePower() {
+        let nextPower = !isPowerOn
+        isPowerOn = nextPower
+        let muted = !nextPower
+        combinedMuted = muted
+        let activeIDs = Set(activeEndpoints().map { $0.id })
+        for idx in endpoints.indices where activeIDs.contains(endpoints[idx].id) {
+            endpoints[idx].isMuted = muted
+        }
+        engine.setCombinedMute(muted, endpoints: endpoints, syncDDC: false)
     }
 
     public func setEndpointSlider(id: String, value: Double, isEditing: Bool) {
@@ -330,6 +355,7 @@ public final class AppState: ObservableObject {
                 }
                 if val > 0.001 {
                     endpoints[idx].isMuted = false
+                    isPowerOn = true
                 }
             }
         }
@@ -556,6 +582,7 @@ public final class AppState: ObservableObject {
                 }
                 if val > 0.001 {
                     endpoints[idx].isMuted = false
+                    isPowerOn = true
                 }
             }
         }

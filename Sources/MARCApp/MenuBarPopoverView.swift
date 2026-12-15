@@ -49,12 +49,28 @@ public struct MenuBarPopoverView: View {
 
     private var headerBar: some View {
         VStack(spacing: 10) {
-            HStack {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    CamcorderRedLED(isOn: state.isPowerOn)
+
+                    ConvexPowerButton(
+                        isOn: state.isPowerOn,
+                        onPressDown: {
+                            state.performPowerHaptic()
+                        },
+                        onToggle: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                state.togglePower()
+                            }
+                        }
+                    )
+                }
+
+                Spacer()
+
                 Text("MARC")
                     .font(.system(size: 15, weight: .bold))
                     .fixedSize()
-
-                Spacer()
             }
 
             Picker("", selection: $selectedTab) {
@@ -790,5 +806,173 @@ private final class SpatialMenuTarget: NSObject {
     @objc func invoke(_ sender: NSMenuItem) {
         guard let act = sender.representedObject as? SpatialMenuAction else { return }
         act.handler()
+    }
+}
+
+/// Camcorder-style hardware LED: glowing bright red when active, dull dark red when OFF.
+private struct CamcorderRedLED: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack {
+            // Subtle recessed housing ring
+            Circle()
+                .fill(Color.black.opacity(0.65))
+                .frame(width: 12, height: 12)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: isOn
+                            ? [
+                                Color(red: 1.0, green: 0.42, blue: 0.22),
+                                Color(red: 0.98, green: 0.12, blue: 0.08),
+                                Color(red: 0.68, green: 0.02, blue: 0.02)
+                            ]
+                            : [
+                                Color(red: 0.36, green: 0.06, blue: 0.06),
+                                Color(red: 0.24, green: 0.03, blue: 0.03),
+                                Color(red: 0.14, green: 0.015, blue: 0.015)
+                            ],
+                        center: UnitPoint(x: 0.45, y: 0.40),
+                        startRadius: 0.5,
+                        endRadius: 5.5
+                    )
+                )
+                .frame(width: 9.5, height: 9.5)
+                .overlay(
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color.white.opacity(isOn ? 0.42 : 0.14), .clear],
+                                center: UnitPoint(x: 0.35, y: 0.28),
+                                startRadius: 0,
+                                endRadius: 3.2
+                            )
+                        )
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.black.opacity(0.55), lineWidth: 0.6)
+                )
+                .shadow(color: isOn ? Color(red: 1.0, green: 0.16, blue: 0.08).opacity(0.95) : .clear, radius: 4.0)
+                .shadow(color: isOn ? Color(red: 1.0, green: 0.10, blue: 0.05).opacity(0.55) : .clear, radius: 8.5)
+        }
+        .animation(.easeInOut(duration: 0.18), value: isOn)
+        .accessibilityLabel(isOn ? "Power LED On" : "Power LED Off")
+    }
+}
+
+/// Machined circular convex hardware power button with top-left specular dome shading and haptic click feedback.
+private struct ConvexPowerButton: View {
+    let isOn: Bool
+    let onPressDown: () -> Void
+    let onToggle: () -> Void
+
+    @State private var isPressed = false
+    @State private var isHovering = false
+
+    var body: some View {
+        ZStack {
+            // Machined recessed well surrounding the convex button
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.65), Color.black.opacity(0.32)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 30, height: 30)
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.5), Color.white.opacity(0.11)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+
+            // Raised convex dome button
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: isPressed
+                            ? [Color(white: 0.22), Color(white: 0.18), Color(white: 0.26)]
+                            : (isOn
+                                ? [Color(white: isHovering ? 0.48 : 0.44), Color(white: 0.28), Color(white: 0.15)]
+                                : [Color(white: isHovering ? 0.39 : 0.35), Color(white: 0.22), Color(white: 0.13)]),
+                        center: isPressed ? UnitPoint(x: 0.52, y: 0.54) : UnitPoint(x: 0.34, y: 0.28),
+                        startRadius: 0.5,
+                        endRadius: 17
+                    )
+                )
+                .frame(width: 26, height: 26)
+                .overlay(
+                    // Convex top-left catchlight dome glare
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color.white.opacity(isPressed ? 0.05 : 0.24), .clear],
+                                center: UnitPoint(x: 0.32, y: 0.26),
+                                startRadius: 0,
+                                endRadius: 11
+                            )
+                        )
+                )
+                .overlay(
+                    // Beveled rim catching top-left light and casting bottom-right edge shadow
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: isPressed
+                                    ? [Color.black.opacity(0.55), Color.white.opacity(0.14)]
+                                    : [Color.white.opacity(0.42), Color.white.opacity(0.08), Color.black.opacity(0.60)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: .black.opacity(isPressed ? 0.20 : 0.65), radius: isPressed ? 0.6 : 2.5, x: 0, y: isPressed ? 0.4 : 1.6)
+                .scaleEffect(isPressed ? 0.94 : 1.0)
+                .overlay(
+                    Image(systemName: "power")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(isOn ? Color.white.opacity(0.92) : Color.white.opacity(0.45))
+                        .shadow(color: .black.opacity(0.65), radius: 0.6, y: 0.6)
+                        .scaleEffect(isPressed ? 0.94 : 1.0)
+                )
+        }
+        .frame(width: 30, height: 30)
+        .contentShape(Circle())
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let inside = hypot(value.location.x - 15, value.location.y - 15) <= 17
+                    if inside && !isPressed {
+                        isPressed = true
+                        onPressDown()
+                    } else if !inside && isPressed {
+                        isPressed = false
+                    }
+                }
+                .onEnded { value in
+                    let inside = hypot(value.location.x - 15, value.location.y - 15) <= 17
+                    isPressed = false
+                    if inside {
+                        onToggle()
+                    }
+                }
+        )
+        .help(isOn ? "Power Off (Mute Outputs)" : "Power On (Restore Outputs)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(isOn ? "Power Off" : "Power On")
     }
 }
