@@ -714,21 +714,6 @@ public final class AppState: ObservableObject {
         refreshSpatialDriverStatus()
     }
 
-    public func setSpatialDistance(endpointID: String, distance: SpatialDistance) {
-        var placement = spatialPlacements[endpointID] ?? .default
-        placement.distance = distance
-        spatialPlacements[endpointID] = placement
-        let applied = engine.setSpatialPlacement(
-            endpointID: endpointID,
-            placement: placement,
-            endpoints: endpoints,
-            currentCombined: combinedVolume,
-            syncDDC: false
-        )
-        applyUpdatedEndpointVolumes(applied)
-        refreshSpatialDriverStatus()
-    }
-
     public func runAcousticSpatialScan() {
         guard !isAcousticScanning else { return }
         isAcousticScanning = true

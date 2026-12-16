@@ -500,48 +500,6 @@ public struct MenuBarPopoverView: View {
                     .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
             )
 
-            // Compact Distance Row per Speaker
-            if !state.endpoints.isEmpty {
-                VStack(spacing: 5) {
-                    ForEach(state.endpoints) { ep in
-                        let placement = state.spatialPlacements[ep.id] ?? .default
-                        HStack(spacing: 8) {
-                            Image(systemName: ep.role.defaultSymbol)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(accentColor(for: ep.role))
-                                .frame(width: 14)
-
-                            Text(shortLabel(ep.name))
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            MagneticSwitchSlider(
-                                options: SpatialDistance.allCases,
-                                selection: Binding(
-                                    get: { placement.distance },
-                                    set: { newDist in
-                                        if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                                        state.setSpatialDistance(endpointID: ep.id, distance: newDist)
-                                    }
-                                ),
-                                title: \.label,
-                                height: 22,
-                                fontSize: 10.5,
-                                trackSpacing: 2,
-                                innerPadding: 2.5,
-                                showMagnetDots: false,
-                                uniformFontSize: true
-                            )
-                            .frame(width: 165)
-                        }
-                    }
-                }
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
-            }
-
             // Built-in Virtual Audio HAL + Real-time DSP Router control bar
             HStack(spacing: 8) {
                 Image(systemName: state.spatialDSPActive ? "waveform.circle.fill" : "waveform.circle")

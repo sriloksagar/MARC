@@ -261,9 +261,8 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             return clamp01(config.customLevels[ep.id] ?? ep.volume)
         }
 
-        // Apply physical distance compensation (Close / Normal / Far)
-        // Up / Down / Center preserve exact preset levels (75% / 45%) when distance is Normal
-        var adjusted = base + placement.distance.gainAdjustment
+        // Up / Down / Center preserve exact preset levels (75% / 45%)
+        var adjusted = base
         if (placement.direction == .left || placement.direction == .right),
            mode == .stereoMix && !centeredSpeakerIDs.isEmpty {
             adjusted -= 0.05

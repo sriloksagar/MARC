@@ -101,11 +101,7 @@ public struct SpatialPlacement: Codable, Equatable, Sendable {
     }
 
     public var summary: String {
-        var parts = [direction.label]
-        if distance != .normal {
-            parts.append(distance.label)
-        }
-        return parts.joined(separator: " • ")
+        direction.label
     }
 }
 

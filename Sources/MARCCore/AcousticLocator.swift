@@ -165,26 +165,12 @@ public final class AcousticLocator: @unchecked Sendable {
             rawMeasurements.append((target, compositeRMSDB, compositePeakDB, weightedILD, snrDB))
         }
 
-        // Compute relative distances using median composite RMS dBFS
-        let sortedRMS = rawMeasurements.map { $0.rmsDB }.sorted()
-        let medianRMS = sortedRMS[sortedRMS.count / 2]
-
         var results: [AcousticProbeResult] = []
         var lowSNRNames: [String] = []
 
         for m in rawMeasurements {
             if m.snrDB < 6.0 {
                 lowSNRNames.append(m.endpoint.name)
-            }
-
-            let delta = m.rmsDB - medianRMS
-            let dist: SpatialDistance
-            if delta >= 3.0 {
-                dist = .close
-            } else if delta <= -3.0 {
-                dist = .far
-            } else {
-                dist = .normal
             }
 
             let prevDir = existingPlacements[m.endpoint.id]?.direction ?? .center
@@ -202,7 +188,7 @@ public final class AcousticLocator: @unchecked Sendable {
                 dir = prevDir
             }
 
-            let placement = SpatialPlacement(direction: dir, distance: dist, measuredDB: m.rmsDB)
+            let placement = SpatialPlacement(direction: dir, distance: .normal, measuredDB: m.rmsDB)
             results.append(AcousticProbeResult(
                 endpointID: m.endpoint.id,
                 endpointName: m.endpoint.name,
@@ -218,7 +204,7 @@ public final class AcousticLocator: @unchecked Sendable {
         if inputInfo.channels >= 2 {
             baseSummary = "Tested \(results.count) speakers (3 sounds each) via \(micDesc) • Mic off."
         } else {
-            baseSummary = "Tested \(results.count) speakers (3 sounds each) via mono \(micDesc) • Mic off."
+            baseSummary = "Tested \(results.count) speakers (3 sounds each) via mono \(micDesc) • Mic off. Set Left/Right in + layout if off-center."
         }
 
         let note = lowSNRNames.isEmpty
