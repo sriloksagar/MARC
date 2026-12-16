@@ -17,7 +17,7 @@
     <key>CFBundleShortVersionString</key>
     <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>AudioServerPlugIn_UsageDescription</key>
     <string>MARC Spatial Audio virtual loopback driver for per-speaker Left/Right routing and DSP delay sync.</string>
     <key>CFPlugInFactories</key>

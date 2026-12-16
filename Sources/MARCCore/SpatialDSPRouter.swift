@@ -438,6 +438,7 @@ public final class SpatialDSPRouter: @unchecked Sendable {
     private var idleTimer: DispatchSourceTimer?
     private var wakeListenerBlock: AudioObjectPropertyListenerBlock?
     private var wakeListenerDeviceID: AudioDeviceID = 0
+    private var standbyEnteredMachTime: UInt64 = 0
     private let listenerQueue = DispatchQueue(label: "com.srilok.marc.dsp.listener", qos: .userInteractive)
     private let wakeQueue = DispatchQueue(label: "com.srilok.marc.dsp.standby", qos: .userInteractive)
     private static let idleTimeoutSeconds: Double = 1.8
@@ -506,19 +507,35 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         configuredRoutes = routes
         lock.unlock()
 
-        let started = startAudioUnits(virtualDeviceID: virtualDeviceID, routes: routes)
-        if started {
-            installWakeListenersAndTimer(virtualDeviceID: virtualDeviceID)
-        } else {
+        // If HAL driver supports standby-wake and no app is currently playing audio,
+        // enter Standby directly without opening AUHAL input (keeps macOS mic indicator OFF during Manual tile drags).
+        let canAutoStandby = SpatialDriverInstaller.installedDriverVersion >= 2
+        let startedOrStandby: Bool
+        if canAutoStandby && !isDriverPlaybackActive(deviceID: virtualDeviceID) {
             lock.lock()
-            configuredVirtualID = 0
-            configuredRoutes = []
+            standbyEnteredMachTime = mach_absolute_time()
+            activeRoutes = routes
+            isRunning = false
+            isStandby = true
             lock.unlock()
+            installWakeListenersAndTimer(virtualDeviceID: virtualDeviceID)
+            startedOrStandby = true
+        } else {
+            let started = startAudioUnits(virtualDeviceID: virtualDeviceID, routes: routes)
+            if started {
+                installWakeListenersAndTimer(virtualDeviceID: virtualDeviceID)
+            } else {
+                lock.lock()
+                configuredVirtualID = 0
+                configuredRoutes = []
+                lock.unlock()
+            }
+            startedOrStandby = started
         }
         let callback = onRunningStateChanged
         opLock.unlock()
         callback?()
-        return started
+        return startedOrStandby
     }
 
     public func stop() {
@@ -673,9 +690,13 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         }
 
         // Stop AUHAL input/output units during silence so macOS mic indicator turns OFF
+        lock.lock()
+        standbyEnteredMachTime = mach_absolute_time()
+        lock.unlock()
         tearDownAudioUnits()
         lock.lock()
         if configuredVirtualID != 0 {
+            standbyEnteredMachTime = mach_absolute_time()
             isStandby = true
         }
         let callback = onRunningStateChanged
@@ -690,18 +711,58 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         let canWake = isStandby && configuredVirtualID != 0 && !configuredRoutes.isEmpty
         let devID = configuredVirtualID
         let routes = configuredRoutes
+        let enteredTicks = standbyEnteredMachTime
         lock.unlock()
 
         guard canWake else {
             opLock.unlock()
             return
         }
+
+        // Ignore StopIO echoes right as we entered standby, and never wake unless real playback is active
+        let nowTicks = mach_absolute_time()
+        let deltaTicks = nowTicks >= enteredTicks ? (nowTicks - enteredTicks) : 0
+        let elapsedSinceStandby = Double(deltaTicks) * Double(Self.timebaseNumerDenom.0) / Double(Self.timebaseNumerDenom.1) / 1_000_000_000.0
+        guard elapsedSinceStandby >= 0.25, isDriverPlaybackActive(deviceID: devID) else {
+            opLock.unlock()
+            return
+        }
+
         let started = startAudioUnits(virtualDeviceID: devID, routes: routes)
         let callback = onRunningStateChanged
         opLock.unlock()
         if started {
             callback?()
         }
+    }
+
+    private func isDriverPlaybackActive(deviceID: AudioDeviceID) -> Bool {
+        // v3+ driver exposes 'mact' (non-silent WriteMix active within 1.6s)
+        var activeAddr = AudioObjectPropertyAddress(
+            mSelector: AudioObjectPropertySelector(0x6D616374), // 'mact'
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &activeAddr) {
+            var val: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            if AudioObjectGetPropertyData(deviceID, &activeAddr, 0, nil, &size, &val) == noErr {
+                return val != 0
+            }
+        }
+
+        // v2 fallback: check if any client currently holds IO open on the virtual device
+        var runningAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunning,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectGetPropertyData(deviceID, &runningAddr, 0, nil, &size, &running) == noErr {
+            return running != 0
+        }
+        return false
     }
 
     private static func stereoCanonicalASBD() -> AudioStreamBasicDescription {

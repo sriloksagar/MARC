@@ -65,6 +65,11 @@ static atomic_bool              gWakeRunningChanged = false;
 static atomic_bool              gWakePlaybackReady = false;
 static atomic_uint              gUnreadWriteCount = 0;
 static atomic_bool              gWakeSentForBurst = false;
+static _Atomic UInt64           gLastNonSilentWriteHostTime = 0;
+
+enum {
+    kMARCPropertyHasActivePlayback = 'mact'
+};
 
 static void* MARCAudio_WakeLoop(void* arg) {
     (void)arg;
@@ -317,6 +322,7 @@ static Boolean Device_HasProperty(const AudioObjectPropertyAddress* addr) {
         case kAudioDevicePropertyPreferredChannelsForStereo:
         case kAudioDevicePropertyPreferredChannelLayout:
         case kAudioDevicePropertyZeroTimeStampPeriod:
+        case kMARCPropertyHasActivePlayback:
             return true;
         default:
             return false;
@@ -448,6 +454,7 @@ static OSStatus MARCAudio_GetPropertyDataSize(AudioServerPlugInDriverRef inDrive
                 case kAudioDevicePropertySafetyOffset:
                 case kAudioDevicePropertyIsHidden:
                 case kAudioDevicePropertyZeroTimeStampPeriod:
+                case kMARCPropertyHasActivePlayback:
                     *outDataSize = sizeof(UInt32);
                     return noErr;
                 case kAudioObjectPropertyName:
@@ -695,6 +702,24 @@ static OSStatus MARCAudio_GetPropertyData(AudioServerPlugInDriverRef inDriver, A
                     *(UInt32*)outData = kZeroTimeStampPeriod;
                     *outDataSize = sizeof(UInt32);
                     return noErr;
+                case kMARCPropertyHasActivePlayback: {
+                    UInt64 lastWrite = atomic_load_explicit(&gLastNonSilentWriteHostTime, memory_order_acquire);
+                    UInt32 active = 0;
+                    if (lastWrite != 0 && gIOClientCount > 0) {
+                        if (gTimebaseInfo.denom == 0) {
+                            mach_timebase_info(&gTimebaseInfo);
+                        }
+                        UInt64 now = mach_absolute_time();
+                        UInt64 diff = (now > lastWrite) ? (now - lastWrite) : 0;
+                        Float64 sec = (Float64)diff * ((Float64)gTimebaseInfo.numer / (Float64)gTimebaseInfo.denom) / 1000000000.0;
+                        if (sec < 1.6) {
+                            active = 1;
+                        }
+                    }
+                    *(UInt32*)outData = active;
+                    *outDataSize = sizeof(UInt32);
+                    return noErr;
+                }
                 case kAudioObjectPropertyOwnedObjects: {
                     AudioObjectID* list = (AudioObjectID*)outData;
                     if (inAddress->mScope == kAudioObjectPropertyScopeGlobal) {
@@ -1043,17 +1068,15 @@ static OSStatus MARCAudio_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjec
     if (gIOClientCount > 0) {
         gIOClientCount--;
     }
-    Boolean stoppedToZero = (gIOClientCount == 0);
-    if (stoppedToZero) {
+    if (gIOClientCount == 0) {
         gNumberTimeStamps = 0;
         gAnchorHostTime = 0;
         memset(gRingBuffer, 0, sizeof(gRingBuffer));
+        atomic_store_explicit(&gUnreadWriteCount, 0, memory_order_relaxed);
+        atomic_store_explicit(&gWakeSentForBurst, false, memory_order_relaxed);
+        atomic_store_explicit(&gLastNonSilentWriteHostTime, 0, memory_order_release);
     }
     pthread_mutex_unlock(&gStateMutex);
-    if (stoppedToZero && gWakeSem) {
-        atomic_store_explicit(&gWakeRunningChanged, true, memory_order_release);
-        dispatch_semaphore_signal(gWakeSem);
-    }
     return noErr;
 }
 
@@ -1117,11 +1140,14 @@ static OSStatus MARCAudio_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
         }
         atomic_fetch_add(&gOutputClients, 1);
         atomic_store_explicit(&gLastWrittenEndSample, startSample + (int64_t)inIOBufferFrameSize, memory_order_release);
-        if (hasSignal && gWakeSem) {
-            UInt32 unread = atomic_fetch_add_explicit(&gUnreadWriteCount, 1, memory_order_relaxed) + 1;
-            if (unread >= 2 && !atomic_exchange_explicit(&gWakeSentForBurst, true, memory_order_acq_rel)) {
-                atomic_store_explicit(&gWakePlaybackReady, true, memory_order_release);
-                dispatch_semaphore_signal(gWakeSem);
+        if (hasSignal) {
+            atomic_store_explicit(&gLastNonSilentWriteHostTime, mach_absolute_time(), memory_order_release);
+            if (gWakeSem) {
+                UInt32 unread = atomic_fetch_add_explicit(&gUnreadWriteCount, 1, memory_order_relaxed) + 1;
+                if (unread >= 2 && !atomic_exchange_explicit(&gWakeSentForBurst, true, memory_order_acq_rel)) {
+                    atomic_store_explicit(&gWakePlaybackReady, true, memory_order_release);
+                    dispatch_semaphore_signal(gWakeSem);
+                }
             }
         }
     } else if (inOperationID == kAudioServerPlugInIOOperationReadInput && inStreamObjectID == kObjectID_Stream_Input) {
