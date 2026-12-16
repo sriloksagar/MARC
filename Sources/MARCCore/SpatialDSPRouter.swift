@@ -626,11 +626,17 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             }
         }
 
+        var runningSomewhereAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
         var runningAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsRunning,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
+        AudioObjectAddPropertyListenerBlock(virtualDeviceID, &runningSomewhereAddr, listenerQueue, listener)
         AudioObjectAddPropertyListenerBlock(virtualDeviceID, &runningAddr, listenerQueue, listener)
 
         let timer = DispatchSource.makeTimerSource(queue: wakeQueue)
@@ -659,11 +665,17 @@ public final class SpatialDSPRouter: @unchecked Sendable {
 
         timer?.cancel()
         if let block, devID != 0 {
+            var runningSomewhereAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
             var runningAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyDeviceIsRunning,
                 mScope: kAudioObjectPropertyScopeGlobal,
                 mElement: kAudioObjectPropertyElementMain
             )
+            AudioObjectRemovePropertyListenerBlock(devID, &runningSomewhereAddr, listenerQueue, block)
             AudioObjectRemovePropertyListenerBlock(devID, &runningAddr, listenerQueue, block)
         }
     }
@@ -737,30 +749,17 @@ public final class SpatialDSPRouter: @unchecked Sendable {
     }
 
     private func isDriverPlaybackActive(deviceID: AudioDeviceID) -> Bool {
-        // v3+ driver exposes 'mact' (non-silent WriteMix active within 1.6s)
-        var activeAddr = AudioObjectPropertyAddress(
-            mSelector: AudioObjectPropertySelector(0x6D616374), // 'mact'
+        // kAudioDevicePropertyDeviceIsRunningSomewhere ('gone') reports 1 whenever ANY external app
+        // is playing IO on MARC Spatial Audio (whereas kAudioDevicePropertyDeviceIsRunning is per-process).
+        var somewhereAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        if AudioObjectHasProperty(deviceID, &activeAddr) {
-            var val: UInt32 = 0
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            if AudioObjectGetPropertyData(deviceID, &activeAddr, 0, nil, &size, &val) == noErr {
-                return val != 0
-            }
-        }
-
-        // v2 fallback: check if any client currently holds IO open on the virtual device
-        var runningAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsRunning,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var running: UInt32 = 0
+        var runningSomewhere: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        if AudioObjectGetPropertyData(deviceID, &runningAddr, 0, nil, &size, &running) == noErr {
-            return running != 0
+        if AudioObjectGetPropertyData(deviceID, &somewhereAddr, 0, nil, &size, &runningSomewhere) == noErr {
+            return runningSomewhere != 0
         }
         return false
     }
