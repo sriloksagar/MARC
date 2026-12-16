@@ -50,6 +50,8 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
     public var forceExcludedIDs: Set<String>
     public var spatialMode: SpatialArrangementMode
     public var spatialPlacements: [String: SpatialPlacement]
+    public var spatialDSPEnabled: Bool
+    public var customDelayMs: [String: Double]
 
     public static let `default` = SharedVolumeConfig(
         balanceMode: .stereoMix,
@@ -60,7 +62,9 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         forceIncludedIDs: [],
         forceExcludedIDs: [],
         spatialMode: .manual,
-        spatialPlacements: [:]
+        spatialPlacements: [:],
+        spatialDSPEnabled: true,
+        customDelayMs: [:]
     )
 
     public init(
@@ -72,7 +76,9 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         forceIncludedIDs: Set<String> = [],
         forceExcludedIDs: Set<String> = [],
         spatialMode: SpatialArrangementMode = .manual,
-        spatialPlacements: [String: SpatialPlacement] = [:]
+        spatialPlacements: [String: SpatialPlacement] = [:],
+        spatialDSPEnabled: Bool = true,
+        customDelayMs: [String: Double] = [:]
     ) {
         self.balanceMode = balanceMode
         self.anchorMaster = anchorMaster
@@ -83,12 +89,14 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         self.forceExcludedIDs = forceExcludedIDs
         self.spatialMode = spatialMode
         self.spatialPlacements = spatialPlacements
+        self.spatialDSPEnabled = spatialDSPEnabled
+        self.customDelayMs = customDelayMs
     }
 
     // Backwards-compatible decoding for v1/v2 config.json
     private enum CodingKeys: String, CodingKey {
         case balanceMode, anchorMaster, anchorLevels, customLevels, modeCombinedLevels, forceIncludedIDs, forceExcludedIDs
-        case spatialMode, spatialPlacements
+        case spatialMode, spatialPlacements, spatialDSPEnabled, customDelayMs
         case anchorMac, anchorDesktop
     }
 
@@ -103,6 +111,8 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         forceExcludedIDs = (try? c.decode(Set<String>.self, forKey: .forceExcludedIDs)) ?? []
         spatialMode = (try? c.decode(SpatialArrangementMode.self, forKey: .spatialMode)) ?? .manual
         spatialPlacements = (try? c.decode([String: SpatialPlacement].self, forKey: .spatialPlacements)) ?? [:]
+        spatialDSPEnabled = (try? c.decode(Bool.self, forKey: .spatialDSPEnabled)) ?? true
+        customDelayMs = (try? c.decode([String: Double].self, forKey: .customDelayMs)) ?? [:]
 
         // Migrate v1 anchors if present
         if anchorLevels.isEmpty {
@@ -126,6 +136,8 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         try c.encode(forceExcludedIDs, forKey: .forceExcludedIDs)
         try c.encode(spatialMode, forKey: .spatialMode)
         try c.encode(spatialPlacements, forKey: .spatialPlacements)
+        try c.encode(spatialDSPEnabled, forKey: .spatialDSPEnabled)
+        try c.encode(customDelayMs, forKey: .customDelayMs)
     }
 }
 

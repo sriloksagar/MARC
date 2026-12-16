@@ -15,7 +15,8 @@ public final class DeviceDiscoveryEngine: @unchecked Sendable {
         let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
         let activeOut = allDevices.first(where: { $0.id == defaultID })
         let activeName = activeOut?.name ?? "Unknown Output"
-        let isMulti = activeOut?.isAggregate ?? false
+        let isSpatialVirtualActive = (activeOut?.uid == SpatialDriverInstaller.driverUID)
+        let isMulti = (activeOut?.isAggregate ?? false) || isSpatialVirtualActive
         let multiSubIDs: Set<AudioDeviceID> = Set(activeOut?.subdeviceIDs ?? [])
 
         let ddcDisplays = probeDDC ? ddcManager.discoverAllDisplays(probeAudio: true) : []
@@ -24,8 +25,8 @@ public final class DeviceDiscoveryEngine: @unchecked Sendable {
         var permitted: [AudioEndpoint] = []
         var excluded: [AudioEndpoint] = []
 
-        // Inspect all non-aggregate output devices
-        for dev in allDevices where !dev.isAggregate {
+        // Inspect all non-aggregate physical output devices (exclude our own virtual HAL loopback device)
+        for dev in allDevices where !dev.isAggregate && dev.uid != SpatialDriverInstaller.driverUID {
             let hp = HeadphoneDetector.inspect(device: dev, coreAudio: coreAudio)
             let forceInclude = config.forceIncludedIDs.contains(dev.uid)
             let forceExclude = config.forceExcludedIDs.contains(dev.uid)
@@ -86,7 +87,7 @@ public final class DeviceDiscoveryEngine: @unchecked Sendable {
                 rawDDCVolume: rawDDC,
                 maxDDCVolume: maxDDC,
                 isMuted: isMuted,
-                inActiveMultiOutput: isMulti ? multiSubIDs.contains(dev.id) : (dev.id == defaultID)
+                inActiveMultiOutput: isSpatialVirtualActive ? isPermitted : (isMulti ? multiSubIDs.contains(dev.id) : (dev.id == defaultID))
             )
 
             if isPermitted {

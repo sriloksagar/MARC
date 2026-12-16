@@ -392,7 +392,7 @@ public struct MenuBarPopoverView: View {
     // MARK: - Spatial Tab
 
     private var spatialSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid) — fixed left-right height so switching modes never resizes
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -463,11 +463,11 @@ public struct MenuBarPopoverView: View {
                     .opacity(state.spatialMode == .automatic ? 1.0 : 0.45)
                 }
             }
-            .padding(10)
+            .padding(8)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
 
-            // + Symbol 5-Dropdown Spatial Grid + Human Listener Figure
-            VStack(spacing: 6) {
+            // + Symbol 5-Dropdown Spatial Grid
+            VStack(spacing: 5) {
                 // Top: Up
                 HStack {
                     Spacer()
@@ -489,7 +489,7 @@ public struct MenuBarPopoverView: View {
                     Spacer()
                 }
             }
-            .padding(10)
+            .padding(8)
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -502,7 +502,7 @@ public struct MenuBarPopoverView: View {
 
             // Compact Distance Row per Speaker
             if !state.endpoints.isEmpty {
-                VStack(spacing: 6) {
+                VStack(spacing: 5) {
                     ForEach(state.endpoints) { ep in
                         let placement = state.spatialPlacements[ep.id] ?? .default
                         HStack(spacing: 8) {
@@ -538,10 +538,72 @@ public struct MenuBarPopoverView: View {
                         }
                     }
                 }
-                .padding(10)
+                .padding(8)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
             }
+
+            // Built-in Virtual Audio HAL + Real-time DSP Router control bar
+            HStack(spacing: 8) {
+                Image(systemName: state.spatialDSPActive ? "waveform.circle.fill" : "waveform.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(state.spatialDSPActive ? Color(red: 0.14, green: 0.96, blue: 0.38) : .secondary)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Spatial Audio DSP Engine")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                    Text(spatialDSPStatusText)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if state.spatialDriverInstalled {
+                    Toggle("", isOn: Binding(
+                        get: { state.spatialDSPEnabled },
+                        set: { state.setSpatialDSPEnabled($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
+                } else {
+                    Button(state.isInstallingDriver ? "Installing…" : "Install Driver") {
+                        state.installSpatialDriver()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.isInstallingDriver)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
         }
+    }
+
+    private var spatialDSPStatusText: String {
+        if !state.spatialDriverInstalled {
+            return state.driverStatusMessage.isEmpty
+                ? "Install MARCAudio.driver for L/R split & BT delay sync"
+                : state.driverStatusMessage
+        }
+        if !state.spatialDSPEnabled {
+            return "Direct Multi-Output (DSP bypassed)"
+        }
+        if state.spatialDSPActive {
+            let hasBT = state.endpoints.contains(where: { $0.role == .bluetoothSpeaker })
+            let hasSide = state.endpoints.contains {
+                let dir = state.spatialPlacements[$0.id]?.direction ?? .center
+                return dir == .left || dir == .right
+            }
+            if hasSide && hasBT { return "Active • L/R split & BT sync" }
+            if hasSide { return "Active • L/R channel split" }
+            if hasBT { return "Active • BT delay sync" }
+            return "Active • \(state.endpoints.count) outputs synced"
+        }
+        return "Installed • waiting for audio routing"
     }
 
     private func spatialPlusSlot(direction: SpatialDirection) -> some View {

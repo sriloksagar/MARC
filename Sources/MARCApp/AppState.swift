@@ -75,6 +75,11 @@ public final class AppState: ObservableObject {
     @Published public var isAcousticScanning: Bool = false
     @Published public var acousticStatusMessage: String = ""
     @Published public var availableMicLabel: String = "Checking microphone…"
+    @Published public var spatialDriverInstalled: Bool = false
+    @Published public var spatialDSPEnabled: Bool = true
+    @Published public var spatialDSPActive: Bool = false
+    @Published public var isInstallingDriver: Bool = false
+    @Published public var driverStatusMessage: String = ""
 
     @Published public var magicKeysEnabled: Bool = true
     @Published public var magicKeysOnlyForMultiOutput: Bool = true
@@ -270,6 +275,7 @@ public final class AppState: ObservableObject {
             engine.coreAudio.startObserving(deviceIDs: coreAudioIDs)
             recomputeCombinedDisplay()
         }
+        refreshSpatialDriverStatus()
         updatePopoverSize(for: lastScreen)
     }
 
@@ -411,6 +417,8 @@ public final class AppState: ObservableObject {
             ddcPostToggleWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
         }
+        _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
+        refreshSpatialDriverStatus()
     }
 
     public func setEndpointSlider(id: String, value: Double, isEditing: Bool) {
@@ -433,7 +441,9 @@ public final class AppState: ObservableObject {
         }
 
         engine.setEndpointVolume(endpoints[idx], volume: clamped, allEndpoints: endpoints, syncDDC: false)
+        _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
         recomputeCombinedDisplay()
+        refreshSpatialDriverStatus()
     }
 
     public func toggleEndpointMute(id: String) {
@@ -443,7 +453,9 @@ public final class AppState: ObservableObject {
         let next = !endpoints[idx].isMuted
         endpoints[idx].isMuted = next
         engine.setEndpointMute(endpoints[idx], muted: next, syncDDC: false)
+        _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
         recomputeCombinedDisplay()
+        refreshSpatialDriverStatus()
     }
 
     public func setBalanceMode(_ mode: BalanceMode) {
@@ -609,6 +621,60 @@ public final class AppState: ObservableObject {
         refreshInputStatus()
     }
 
+    public func refreshSpatialDriverStatus() {
+        let hasDevice = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) != nil
+        spatialDriverInstalled = hasDevice || SpatialDriverInstaller.isInstalledOnDisk
+        spatialDSPEnabled = VolumeStateStore.load().spatialDSPEnabled
+        spatialDSPActive = engine.spatialDSP.isRunning
+    }
+
+    public func setSpatialDSPEnabled(_ enabled: Bool) {
+        var cfg = VolumeStateStore.load()
+        cfg.spatialDSPEnabled = enabled
+        VolumeStateStore.save(cfg)
+        spatialDSPEnabled = enabled
+
+        if enabled {
+            if let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) {
+                engine.coreAudio.setDefaultOutputDevice(virtualID)
+                _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: cfg)
+            }
+        } else {
+            engine.spatialDSP.stop()
+            let permitted = endpoints.filter { $0.isIncluded }
+            let subUIDs = permitted.map { $0.id }
+            if let primaryUID = permitted.first(where: { $0.role == .nearFieldCenter })?.id ?? permitted.first?.id,
+               let multiID = engine.coreAudio.createOrUpdateMARCMultiOutput(subdeviceUIDs: subUIDs, primaryUID: primaryUID) {
+                engine.coreAudio.setDefaultOutputDevice(multiID)
+            }
+            engine.applySpatialBalance(endpoints: endpoints, config: cfg)
+        }
+        refreshSpatialDriverStatus()
+        refreshAll(probeDDC: false)
+    }
+
+    public func installSpatialDriver() {
+        guard !isInstallingDriver else { return }
+        isInstallingDriver = true
+        driverStatusMessage = "Requesting administrator permission…"
+
+        Task {
+            let result = await SpatialDriverInstaller.installWithAdminPrompt()
+            await MainActor.run {
+                self.isInstallingDriver = false
+                self.driverStatusMessage = result.message
+                if result.success {
+                    var cfg = VolumeStateStore.load()
+                    cfg.spatialDSPEnabled = true
+                    VolumeStateStore.save(cfg)
+                    _ = self.engine.ensureMultiOutputDevice(switchToIt: true, forceSwitch: true)
+                    self.refreshAll(probeDDC: true)
+                }
+                self.refreshSpatialDriverStatus()
+            }
+        }
+    }
+
     public func setSpatialDirection(endpointID: String, direction: SpatialDirection) {
         var placement = spatialPlacements[endpointID] ?? .default
         placement.direction = direction
@@ -621,6 +687,7 @@ public final class AppState: ObservableObject {
             syncDDC: false
         )
         applyUpdatedEndpointVolumes(applied)
+        refreshSpatialDriverStatus()
     }
 
     public func setSpatialDistance(endpointID: String, distance: SpatialDistance) {
@@ -635,6 +702,7 @@ public final class AppState: ObservableObject {
             syncDDC: false
         )
         applyUpdatedEndpointVolumes(applied)
+        refreshSpatialDriverStatus()
     }
 
     public func runAcousticSpatialScan() {
@@ -647,6 +715,7 @@ public final class AppState: ObservableObject {
         let existing = spatialPlacements
         let eng = engine
         let combinedNow = combinedVolume
+        eng.spatialDSP.stop()
 
         Task {
             let report = await eng.acousticLocator.runScan(
@@ -673,7 +742,10 @@ public final class AppState: ObservableObject {
                         syncDDC: true
                     )
                     self.applyUpdatedEndpointVolumes(applied)
+                } else {
+                    _ = eng.syncSpatialDSPRouter(endpoints: self.endpoints, config: VolumeStateStore.load())
                 }
+                self.refreshSpatialDriverStatus()
             }
         }
     }
@@ -764,6 +836,7 @@ public final class AppState: ObservableObject {
         spatialMode = cfg.spatialMode
         spatialPlacements = cfg.spatialPlacements
         refreshInputStatus()
+        refreshSpatialDriverStatus()
         if let data = defaults.data(forKey: bindingsKey),
            let decoded = try? JSONDecoder().decode([ShortcutActionID: KeyCombo].self, from: data) {
             bindings = decoded

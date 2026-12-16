@@ -274,6 +274,15 @@ public final class CoreAudioController: @unchecked Sendable {
         return (inID, name, ch)
     }
 
+    /// Queries CoreAudio output device latency + safety offset + stream latency in milliseconds.
+    public func outputLatencyMs(deviceID: AudioDeviceID) -> Double {
+        let rate = getFloat64Property(deviceID, selector: kAudioDevicePropertyNominalSampleRate) ?? 48000.0
+        guard rate > 0 else { return 0 }
+        let devLatency = Double(getUInt32Property(deviceID, scope: kAudioDevicePropertyScopeOutput, selector: kAudioDevicePropertyLatency) ?? 0)
+        let safetyOffset = Double(getUInt32Property(deviceID, scope: kAudioDevicePropertyScopeOutput, selector: kAudioDevicePropertySafetyOffset) ?? 0)
+        return ((devLatency + safetyOffset) / rate) * 1000.0
+    }
+
     private func supportsPerChannelVolume(_ id: AudioDeviceID) -> Bool {
         var addr1 = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: 1)
         var addr2 = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: 2)
@@ -537,15 +546,36 @@ public final class CoreAudioController: @unchecked Sendable {
         return cf as String
     }
 
-    private func getUInt32Property(_ id: AudioObjectID, selector: AudioObjectPropertySelector) -> UInt32? {
+    private func getUInt32Property(
+        _ id: AudioObjectID,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        selector: AudioObjectPropertySelector
+    ) -> UInt32? {
         var addr = AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         guard AudioObjectHasProperty(id, &addr) else { return nil }
         var val: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &val) == noErr else { return nil }
+        return val
+    }
+
+    private func getFloat64Property(
+        _ id: AudioObjectID,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        selector: AudioObjectPropertySelector
+    ) -> Double? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: scope,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(id, &addr) else { return nil }
+        var val: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &val) == noErr else { return nil }
         return val
     }

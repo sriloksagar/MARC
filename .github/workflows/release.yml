@@ -15,18 +15,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build MARC.app and CLI
+      - name: Build MARC.app, MARCAudio.driver, and CLI
         run: |
+          chmod +x scripts/build_driver.sh
+          ./scripts/build_driver.sh build/MARCAudio.driver
           swift build -c release
           BIN_DIR="$(swift build -c release --show-bin-path)"
-          mkdir -p build/MARC.app/Contents/MacOS build/MARC.app/Contents/Resources
+          mkdir -p build/MARC.app/Contents/MacOS build/MARC.app/Contents/Resources/Fonts
           cp "$BIN_DIR/MARCApp" build/MARC.app/Contents/MacOS/MARCApp
           cp "$BIN_DIR/marc" build/MARC.app/Contents/MacOS/marc
           cp Resources/Info.plist build/MARC.app/Contents/Info.plist
           cp Resources/AppIcon.icns build/MARC.app/Contents/Resources/AppIcon.icns
           cp Resources/IconAssets/MARC-MenuBar*.png build/MARC.app/Contents/Resources/
-          mkdir -p build/MARC.app/Contents/Resources/Fonts
           cp -R Resources/Fonts/* build/MARC.app/Contents/Resources/Fonts/
+          cp -R build/MARCAudio.driver build/MARC.app/Contents/Resources/MARCAudio.driver
           printf "APPL????" > build/MARC.app/Contents/PkgInfo
           xattr -cr build/MARC.app
           codesign --force --deep --sign - build/MARC.app

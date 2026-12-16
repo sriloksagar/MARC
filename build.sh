@@ -6,6 +6,10 @@ cd "$ROOT_DIR"
 
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 
+echo "==> Building MARCAudio.driver (HAL loopback plug-in)..."
+chmod +x "$ROOT_DIR/scripts/build_driver.sh"
+"$ROOT_DIR/scripts/build_driver.sh" "/tmp/MARCAudio.driver"
+
 echo "==> Building MARC (release)..."
 TMPDIR=/tmp HOME=/tmp CLANG_MODULE_CACHE_PATH=/tmp/mc \
   swift build -c release --disable-sandbox -Xswiftc -module-cache-path -Xswiftc /tmp/mc
@@ -18,11 +22,18 @@ fi
 STAGE_APP="/tmp/MARC.app"
 APP_OUT="$ROOT_DIR/build/MARC.app"
 rm -rf "$STAGE_APP" "$APP_OUT"
-mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources" "$ROOT_DIR/build"
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources/Fonts" "$ROOT_DIR/build"
 
 cp "$BIN_DIR/MARCApp" "$STAGE_APP/Contents/MacOS/MARCApp"
 cp "$BIN_DIR/marc" "$STAGE_APP/Contents/MacOS/marc"
 cp "$ROOT_DIR/Resources/Info.plist" "$STAGE_APP/Contents/Info.plist"
+cp -R "/tmp/MARCAudio.driver" "$STAGE_APP/Contents/Resources/MARCAudio.driver"
+rm -rf "$ROOT_DIR/build/MARCAudio.driver"
+cp -R "/tmp/MARCAudio.driver" "$ROOT_DIR/build/MARCAudio.driver"
+rm -rf "/tmp/MARCAudio.driver"
+if [ -d "$ROOT_DIR/Resources/Fonts" ]; then
+  cp -R "$ROOT_DIR/Resources/Fonts/"* "$STAGE_APP/Contents/Resources/Fonts/"
+fi
 if [ -d "$ROOT_DIR/Resources/AppIcon.iconset" ]; then
   rm -rf /tmp/AppIcon.iconset /tmp/AppIcon.icns
   cp -R "$ROOT_DIR/Resources/AppIcon.iconset" /tmp/AppIcon.iconset

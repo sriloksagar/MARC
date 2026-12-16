@@ -26,6 +26,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     public let ddcManager: DDCDisplayManager
     public let discovery: DeviceDiscoveryEngine
     public let acousticLocator: AcousticLocator
+    public let spatialDSP: SpatialDSPRouter
 
     public init(
         coreAudio: CoreAudioController = CoreAudioController(),
@@ -35,6 +36,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         self.ddcManager = ddcManager
         self.discovery = DeviceDiscoveryEngine(coreAudio: coreAudio, ddcManager: ddcManager)
         self.acousticLocator = AcousticLocator(coreAudio: coreAudio, ddcManager: ddcManager)
+        self.spatialDSP = SpatialDSPRouter()
     }
 
     // MARK: - Discovery & Snapshot
@@ -69,6 +71,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let combinedVol = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
         let controllableActive = activeEndpoints(from: disc.permittedEndpoints)
         let combinedMuted = !controllableActive.isEmpty && controllableActive.allSatisfy { $0.isMuted }
+        syncSpatialDSPRouter(endpoints: disc.permittedEndpoints, config: cfg)
 
         return MultiVolumeSnapshot(
             combinedVolume: combinedVol,
@@ -95,6 +98,18 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let isOnHeadphones = disc.excludedEndpoints.contains(where: { $0.coreAudioID == defaultID })
 
         let allDevices = coreAudio.allOutputDevices()
+        // If bundled MARCAudio.driver is installed and Spatial DSP is enabled, prefer routing via MARC Spatial Audio
+        if cfg.spatialDSPEnabled,
+           let virtualDev = allDevices.first(where: { $0.uid == SpatialDriverInstaller.driverUID }) {
+            if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != virtualDev.id {
+                coreAudio.setDefaultOutputDevice(virtualDev.id)
+            }
+            if forceSwitch || !isOnHeadphones {
+                syncSpatialDSPRouter(endpoints: permitted, config: cfg)
+                return virtualDev.id
+            }
+        }
+
         // If user already created their own Audio MIDI Setup Multi-Output, keep it and don't duplicate
         if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
             if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != userMulti.id {
@@ -467,12 +482,25 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         return [:]
     }
 
-    /// Adjusts Left/Right stereo balance on CoreAudio balance-capable devices based on spatial placement.
+    /// Adjusts Left/Right stereo balance on CoreAudio balance-capable devices, or updates live SpatialDSPRouter routes when virtual driver is active.
     public func applySpatialBalance(endpoints: [AudioEndpoint], config: SharedVolumeConfig) {
         let active = activeEndpoints(from: endpoints)
-        guard !active.isEmpty else { return }
+        guard !active.isEmpty else {
+            spatialDSP.stop()
+            return
+        }
 
-        // Net horizontal bias from off-center devices (-1 = Left heavy, +1 = Right heavy)
+        if syncSpatialDSPRouter(endpoints: active, config: config) {
+            // Virtual DSP handles L/R panning & delay compensation cleanly; keep CoreAudio device balance centered
+            for ep in active where ep.controlKind == .coreAudio {
+                if coreAudio.supportsBalance(deviceID: ep.coreAudioID) {
+                    coreAudio.setBalance(deviceID: ep.coreAudioID, balance: 0.50, baseVolume: ep.volume)
+                }
+            }
+            return
+        }
+
+        // Fallback when virtual driver is not installed/active: use CoreAudio hardware balance directly
         let netPan = active.reduce(0.0) { acc, ep in
             let p = config.spatialPlacements[ep.id] ?? .default
             return acc + p.direction.panX
@@ -483,15 +511,38 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             let p = config.spatialPlacements[ep.id] ?? .default
             let targetBalance: Double
             if p.direction == .left {
-                targetBalance = 0.25 // Emphasize Left channel on a left-positioned stereo speaker
+                targetBalance = 0.25
             } else if p.direction == .right {
-                targetBalance = 0.75 // Emphasize Right channel on a right-positioned stereo speaker
+                targetBalance = 0.75
             } else {
-                // Centered stereo speaker compensates opposite to any off-center mono speaker
                 targetBalance = min(max(0.50 - netPan * 0.25, 0.15), 0.85)
             }
             coreAudio.setBalance(deviceID: ep.coreAudioID, balance: targetBalance, baseVolume: ep.volume)
         }
+    }
+
+    @discardableResult
+    public func syncSpatialDSPRouter(endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> Bool {
+        guard config.spatialDSPEnabled,
+              let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: coreAudio) else {
+            spatialDSP.stop()
+            return false
+        }
+        let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
+        guard defaultID == virtualID else {
+            spatialDSP.stop()
+            return false
+        }
+        let routes = SpatialMatrixCalculator.computeRoutes(
+            endpoints: endpoints,
+            config: config,
+            coreAudio: coreAudio
+        )
+        guard !routes.isEmpty else {
+            spatialDSP.stop()
+            return false
+        }
+        return spatialDSP.configureAndStart(virtualDeviceID: virtualID, routes: routes)
     }
 
     // MARK: - Individual Endpoint Controls (Custom Mode)
