@@ -173,7 +173,9 @@ public final class AcousticLocator: @unchecked Sendable {
                 lowSNRNames.append(m.endpoint.name)
             }
 
-            let prevDir = existingPlacements[m.endpoint.id]?.direction ?? .center
+            let hasNearField = controllable.contains(where: { $0.role == .nearFieldCenter })
+            let defaultMonoDir: SpatialDirection = (m.endpoint.role == .displayStereo && hasNearField) ? .up : .center
+            let prevDir = existingPlacements[m.endpoint.id]?.direction ?? defaultMonoDir
             let dir: SpatialDirection
             if inputInfo.channels >= 2, let ild = m.ildDB {
                 if ild <= -1.8 {

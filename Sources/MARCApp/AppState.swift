@@ -633,10 +633,13 @@ public final class AppState: ObservableObject {
 
     // MARK: - Spatial Arrangement (Automatic & Manual 5-Key)
 
-    public func setSpatialMode(_ mode: SpatialArrangementMode) {
+    public func setSpatialMode(_ mode: SpatialArrangementMode, triggerScan: Bool = false) {
         spatialMode = mode
         engine.setSpatialMode(mode)
         refreshInputStatus()
+        if mode == .automatic && triggerScan {
+            runAcousticSpatialScan()
+        }
     }
 
     public func refreshSpatialDriverStatus() {
@@ -717,7 +720,7 @@ public final class AppState: ObservableObject {
     public func runAcousticSpatialScan() {
         guard !isAcousticScanning else { return }
         isAcousticScanning = true
-        acousticStatusMessage = "Preparing acoustic scan…"
+        acousticStatusMessage = "Running Microphone Test…"
         refreshInputStatus()
 
         let currentEndpoints = endpoints
@@ -739,8 +742,7 @@ public final class AppState: ObservableObject {
             await MainActor.run {
                 self.isAcousticScanning = false
                 self.acousticStatusMessage = report.message
-                if report.success {
-                    self.spatialMode = .automatic
+                if report.success && self.spatialMode == .automatic {
                     for res in report.results {
                         self.spatialPlacements[res.endpointID] = res.placement
                     }

@@ -392,123 +392,16 @@ public struct MenuBarPopoverView: View {
     // MARK: - Spatial Tab
 
     private var spatialSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid) — fixed left-right height so switching modes never resizes
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Stereo Arrangement")
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-
-                    if state.spatialMode == .automatic {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mic.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                            Text(state.availableMicLabel)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-
-                        if !state.acousticStatusMessage.isEmpty {
-                            Text(state.acousticStatusMessage)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    } else {
-                        Text("Click any slot in the + layout to place an audio source relative to you.")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: 56, alignment: .topLeading)
-
-                VStack(spacing: 6) {
-                    MagneticSwitchSlider(
-                        options: SpatialArrangementMode.allCases,
-                        selection: Binding(
-                            get: { state.spatialMode },
-                            set: { state.setSpatialMode($0) }
-                        ),
-                        title: \.label,
-                        height: 24,
-                        fontSize: 11.0,
-                        trackSpacing: 2,
-                        innerPadding: 2.5,
-                        showMagnetDots: false,
-                        uniformFontSize: true
-                    )
-                    .frame(width: 170)
-
-                    brightGreenActionButton(
-                        title: state.isAcousticScanning ? "Scanning…" : "Run microphone test",
-                        systemImage: "waveform.and.mic",
-                        isBusy: state.isAcousticScanning,
-                        isDisabled: state.isAcousticScanning || state.endpoints.isEmpty || state.spatialMode != .automatic,
-                        height: 26,
-                        fontSize: 10.5
-                    ) {
-                        state.runAcousticSpatialScan()
-                    }
-                    .frame(width: 170)
-                    .opacity(state.spatialMode == .automatic ? 1.0 : 0.45)
-                }
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
-
-            // + Symbol 5-Dropdown Spatial Grid
-            VStack(spacing: 5) {
-                // Top: Up
-                HStack {
-                    Spacer()
-                    spatialPlusSlot(direction: .up)
-                    Spacer()
-                }
-
-                // Middle: Left | Center | Right
-                HStack(spacing: 8) {
-                    spatialPlusSlot(direction: .left)
-                    spatialPlusSlot(direction: .center)
-                    spatialPlusSlot(direction: .right)
-                }
-
-                // Bottom: Down
-                HStack {
-                    Spacer()
-                    spatialPlusSlot(direction: .down)
-                    Spacer()
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-            )
-
-            // Built-in Virtual Audio HAL + Real-time DSP Router control bar
+        VStack(alignment: .leading, spacing: 8) {
+            // Top Bounding Box: Spatial Audio DSP Engine
             HStack(spacing: 8) {
                 Image(systemName: state.spatialDSPActive ? "waveform.circle.fill" : "waveform.circle")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(state.spatialDSPActive ? Color(red: 0.14, green: 0.96, blue: 0.38) : .secondary)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Spatial Audio DSP Engine")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                     Text(spatialDSPStatusText)
                         .font(.system(size: 9.5))
@@ -544,9 +437,143 @@ public struct MenuBarPopoverView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+            )
+
+            // Bottom Bounding Box: Spatial Arrangement (Automatic | Manual + Test Status + Mic Badge + 5-Key Grid)
+            VStack(spacing: 8) {
+                Text("Spatial Arrangement")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .lineLimit(1)
+
+                MagneticSwitchSlider(
+                    options: SpatialArrangementMode.allCases,
+                    selection: Binding(
+                        get: { state.spatialMode },
+                        set: { state.setSpatialMode($0, triggerScan: ($0 == .automatic)) }
+                    ),
+                    title: \.label,
+                    height: 26,
+                    fontSize: 11.5,
+                    trackSpacing: 2.5,
+                    innerPadding: 2.5,
+                    showMagnetDots: false,
+                    uniformFontSize: true,
+                    onReselect: { option in
+                        if option == .automatic {
+                            state.runAcousticSpatialScan()
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity)
+
+                // Mic test status on the left, macOS-style mic activity indicator on the right
+                HStack(spacing: 8) {
+                    Text(spatialArrangementStatusText)
+                        .font(.system(size: 10.5, weight: state.isAcousticScanning ? .medium : .regular))
+                        .foregroundStyle(state.isAcousticScanning ? .primary : .secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 6)
+
+                    spatialMicStatusBadge
+                }
+                .padding(.horizontal, 2)
+                .frame(minHeight: 24)
+
+                // + Symbol 5-Dropdown Spatial Grid
+                VStack(spacing: 5) {
+                    HStack {
+                        Spacer()
+                        spatialPlusSlot(direction: .up)
+                        Spacer()
+                    }
+
+                    HStack(spacing: 8) {
+                        spatialPlusSlot(direction: .left)
+                        spatialPlusSlot(direction: .center)
+                        spatialPlusSlot(direction: .right)
+                    }
+
+                    HStack {
+                        Spacer()
+                        spatialPlusSlot(direction: .down)
+                        Spacer()
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+            )
         }
+    }
+
+    private var spatialArrangementStatusText: String {
+        if state.isAcousticScanning {
+            return state.acousticStatusMessage.isEmpty ? "Running Microphone Test…" : state.acousticStatusMessage
+        }
+        if state.spatialMode == .automatic {
+            if !state.acousticStatusMessage.isEmpty {
+                return state.acousticStatusMessage
+            }
+            return "Tap Automatic to scan speakers (\(state.availableMicLabel))"
+        }
+        return "Manual layout — click any position below to assign an audio output"
+    }
+
+    private var spatialMicStatusBadge: some View {
+        let active = state.isAcousticScanning
+        let orangeTop = Color(red: 1.0, green: 0.62, blue: 0.12)
+        let orangeBottom = Color(red: 0.96, green: 0.43, blue: 0.04)
+
+        return ZStack {
+            if active {
+                Circle()
+                    .fill(Color.orange.opacity(0.28))
+                    .frame(width: 28, height: 28)
+                    .blur(radius: 3)
+            }
+
+            Circle()
+                .fill(
+                    active
+                        ? LinearGradient(colors: [orangeTop, orangeBottom], startPoint: .top, endPoint: .bottom)
+                        : LinearGradient(colors: [Color.primary.opacity(0.08), Color.primary.opacity(0.05)], startPoint: .top, endPoint: .bottom)
+                )
+                .frame(width: 22, height: 22)
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            active ? Color.white.opacity(0.38) : Color.primary.opacity(0.14),
+                            lineWidth: 0.75
+                        )
+                )
+                .shadow(color: active ? Color.orange.opacity(0.65) : .clear, radius: 5, y: 0)
+
+            Image(systemName: active ? "mic.fill" : "mic.slash.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(active ? Color.white : Color.secondary.opacity(0.8))
+        }
+        .frame(width: 28, height: 28)
+        .animation(.easeInOut(duration: 0.2), value: active)
+        .help(active ? "Microphone active during acoustic scan" : "Microphone off")
     }
 
     private var spatialDSPStatusText: String {
@@ -593,6 +620,9 @@ public struct MenuBarPopoverView: View {
         let boxWidth = max(106, floor((state.popoverSize.width - 74) / 3))
 
         return Button {
+            if state.spatialMode != .manual {
+                state.setSpatialMode(.manual)
+            }
             showSpatialMenu(for: direction, assigned: assigned)
         } label: {
             HStack(spacing: 5) {
@@ -1111,6 +1141,7 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
     var innerPadding: CGFloat = 3
     var showMagnetDots: Bool = true
     var uniformFontSize: Bool = false
+    var onReselect: ((Option) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var internalNamespace
@@ -1222,7 +1253,10 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
     }
 
     private func selectOption(_ option: Option) {
-        guard selection != option else { return }
+        if selection == option {
+            onReselect?(option)
+            return
+        }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         withAnimation(.spring(response: 0.28, dampingFraction: 0.74, blendDuration: 0.08)) {
             selection = option
