@@ -9,6 +9,7 @@ public struct MenuBarPopoverView: View {
     @State private var showHiddenDevices = false
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
+    @Namespace private var tabMagnetNamespace
 
     enum PopoverTab: String, CaseIterable {
         case volumes = "Volumes"
@@ -45,14 +46,14 @@ public struct MenuBarPopoverView: View {
 
     // MARK: - Header
 
-    private let topControlHeight: CGFloat = 26
+    private let topControlHeight: CGFloat = 28
 
     private var headerBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HardwareRedPowerButton(
                     isOn: state.isPowerOn,
-                    width: 34,
+                    width: 36,
                     height: topControlHeight,
                     onPressDown: {
                         state.performPowerHaptic()
@@ -75,19 +76,17 @@ public struct MenuBarPopoverView: View {
                 }
 
                 Text("MARC")
-                    .font(.custom("Montserrat-BoldItalic", size: 26))
-                    .padding(.trailing, 3)
+                    .font(.custom("Montserrat-BoldItalic", size: 21))
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 6)
                     .fixedSize()
                     .frame(height: topControlHeight, alignment: .center)
             }
 
-            Picker("", selection: $selectedTab) {
-                ForEach(PopoverTab.allCases, id: \.self) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            MagneticTabSwitch(
+                selection: $selectedTab,
+                namespace: tabMagnetNamespace
+            )
         }
     }
 
@@ -989,5 +988,127 @@ private struct CenteredPowerGlyph: Shape {
         p.move(to: CGPoint(x: center.x, y: center.y - r * 1.12))
         p.addLine(to: CGPoint(x: center.x, y: center.y - r * 0.08))
         return p
+    }
+}
+
+/// Recessed hardware magnetic track switch for Volumes / Spatial / Shortcuts with per-slot magnet detents and spring snap glide.
+private struct MagneticTabSwitch: View {
+    @Binding var selection: MenuBarPopoverView.PopoverTab
+    var namespace: Namespace.ID
+
+    private let tabs = MenuBarPopoverView.PopoverTab.allCases
+    private let magnetGlow = Color(red: 0.14, green: 0.96, blue: 0.38)
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // Machined dark track channel
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.46), Color.black.opacity(0.26)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.black.opacity(0.60), Color.white.opacity(0.11)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+                    )
+
+                HStack(spacing: 3) {
+                    ForEach(tabs, id: \.self) { tab in
+                        let isSelected = (selection == tab)
+                        Button {
+                            selectTab(tab)
+                        } label: {
+                            HStack(spacing: 5) {
+                                // Magnetic pole pin at every option slot
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.black.opacity(0.55))
+                                        .frame(width: 6.5, height: 6.5)
+                                    Circle()
+                                        .fill(
+                                            RadialGradient(
+                                                colors: isSelected
+                                                    ? [Color.white.opacity(0.95), magnetGlow]
+                                                    : [Color(white: 0.45), Color(white: 0.22)],
+                                                center: UnitPoint(x: 0.35, y: 0.30),
+                                                startRadius: 0.2,
+                                                endRadius: 3
+                                            )
+                                        )
+                                        .frame(width: 4.5, height: 4.5)
+                                        .shadow(color: isSelected ? magnetGlow.opacity(0.85) : .clear, radius: 3)
+                                }
+
+                                Text(tab.rawValue)
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background {
+                                if isSelected {
+                                    // Raised magnetic slider carriage that smoothly glides across slots
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [Color(white: 0.34), Color(white: 0.21)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .strokeBorder(
+                                                    LinearGradient(
+                                                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06), Color.black.opacity(0.55)],
+                                                        startPoint: .top,
+                                                        endPoint: .bottom
+                                                    ),
+                                                    lineWidth: 0.85
+                                                )
+                                        )
+                                        .shadow(color: .black.opacity(0.45), radius: 2.2, y: 1.2)
+                                        .matchedGeometryEffect(id: "magneticTabSlider", in: namespace)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { drag in
+                        let slotW = max(geo.size.width / CGFloat(tabs.count), 1)
+                        let idx = min(max(Int(drag.location.x / slotW), 0), tabs.count - 1)
+                        let target = tabs[idx]
+                        if selection != target {
+                            selectTab(target)
+                        }
+                    }
+            )
+        }
+        .frame(height: 30)
+    }
+
+    private func selectTab(_ tab: MenuBarPopoverView.PopoverTab) {
+        guard selection != tab else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.74, blendDuration: 0.08)) {
+            selection = tab
+        }
     }
 }
