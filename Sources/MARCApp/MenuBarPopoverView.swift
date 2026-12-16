@@ -393,12 +393,46 @@ public struct MenuBarPopoverView: View {
 
     private var spatialSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
+            // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid) — fixed left-right height so switching modes never resizes
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("Stereo Arrangement")
                         .font(.system(size: 12, weight: .semibold))
-                    Spacer()
+                        .lineLimit(1)
+
+                    if state.spatialMode == .automatic {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                            Text(state.availableMicLabel)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+
+                        if !state.acousticStatusMessage.isEmpty {
+                            Text(state.acousticStatusMessage)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text("Click any slot in the + layout to place an audio source relative to you.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: 56, alignment: .topLeading)
+
+                VStack(spacing: 6) {
                     MagneticSwitchSlider(
                         options: SpatialArrangementMode.allCases,
                         selection: Binding(
@@ -414,39 +448,19 @@ public struct MenuBarPopoverView: View {
                         uniformFontSize: true
                     )
                     .frame(width: 170)
-                }
-
-                if state.spatialMode == .automatic {
-                    HStack(spacing: 6) {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Text(state.availableMicLabel)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
 
                     brightGreenActionButton(
-                        title: state.isAcousticScanning ? "Scanning Speakers…" : "Detect Audio Sources",
+                        title: state.isAcousticScanning ? "Scanning…" : "Run microphone test",
                         systemImage: "waveform.and.mic",
                         isBusy: state.isAcousticScanning,
-                        isDisabled: state.isAcousticScanning || state.endpoints.isEmpty
+                        isDisabled: state.isAcousticScanning || state.endpoints.isEmpty || state.spatialMode != .automatic,
+                        height: 26,
+                        fontSize: 10.5
                     ) {
                         state.runAcousticSpatialScan()
                     }
-
-                    if !state.acousticStatusMessage.isEmpty {
-                        Text(state.acousticStatusMessage)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    Text("Click any slot in the + layout to place an audio source relative to you.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 170)
+                    .opacity(state.spatialMode == .automatic ? 1.0 : 0.45)
                 }
             }
             .padding(10)
