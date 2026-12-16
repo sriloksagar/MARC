@@ -422,6 +422,9 @@ public final class SpatialDSPRouter: @unchecked Sendable {
     public private(set) var activeRoutes: [SpatialEndpointRoute] = []
     public var onRunningStateChanged: (@Sendable () -> Void)?
 
+    // `opLock` serializes lifecycle transitions (`configureAndStart`, `stop`, standby/wake) without ever being acquired inside CoreAudio listener callbacks.
+    // `lock` guards only in-memory Swift state for microseconds and is NEVER held across CoreAudio HAL/AudioUnit API calls.
+    private let opLock = NSLock()
     private let lock = NSLock()
     private let ringBuffer = SpatialRingBuffer()
     private var virtualInputID: AudioDeviceID = 0
@@ -434,6 +437,8 @@ public final class SpatialDSPRouter: @unchecked Sendable {
     private var configuredRoutes: [SpatialEndpointRoute] = []
     private var idleTimer: DispatchSourceTimer?
     private var wakeListenerBlock: AudioObjectPropertyListenerBlock?
+    private var wakeListenerDeviceID: AudioDeviceID = 0
+    private let listenerQueue = DispatchQueue(label: "com.srilok.marc.dsp.listener", qos: .userInteractive)
     private let wakeQueue = DispatchQueue(label: "com.srilok.marc.dsp.standby", qos: .userInteractive)
     private static let idleTimeoutSeconds: Double = 1.8
     private static let timebaseNumerDenom: (UInt32, UInt32) = {
@@ -450,14 +455,13 @@ public final class SpatialDSPRouter: @unchecked Sendable {
 
     @discardableResult
     public func configureAndStart(virtualDeviceID: AudioDeviceID, routes: [SpatialEndpointRoute]) -> Bool {
-        lock.lock()
         guard !routes.isEmpty else {
-            stopLocked()
-            lock.unlock()
+            stop()
             return false
         }
 
         // Fast lock-free matrix update if physical topology didn't change
+        lock.lock()
         let existingIDs = outputUnits.map { $0.context.route.coreAudioID }
         let newIDs = routes.map { $0.coreAudioID }
         if isRunning && virtualInputID == virtualDeviceID && existingIDs == newIDs {
@@ -469,8 +473,6 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             lock.unlock()
             return true
         }
-
-        // If currently in standby with same device/topology, just update routes cleanly
         let configuredIDs = configuredRoutes.map { $0.coreAudioID }
         if isStandby && configuredVirtualID == virtualDeviceID && configuredIDs == newIDs {
             configuredRoutes = routes
@@ -478,34 +480,63 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             lock.unlock()
             return true
         }
+        lock.unlock()
 
-        tearDownAudioUnitsLocked()
+        opLock.lock()
+        // Re-check under opLock in case a wake/standby happened concurrently
+        lock.lock()
+        let recheckExistingIDs = outputUnits.map { $0.context.route.coreAudioID }
+        if isRunning && virtualInputID == virtualDeviceID && recheckExistingIDs == newIDs {
+            for (idx, r) in routes.enumerated() {
+                outputUnits[idx].context.updateRoute(r)
+            }
+            activeRoutes = routes
+            configuredRoutes = routes
+            lock.unlock()
+            opLock.unlock()
+            return true
+        }
+        lock.unlock()
+
+        removeWakeListenersAndTimer()
+        tearDownAudioUnits()
+
+        lock.lock()
         configuredVirtualID = virtualDeviceID
         configuredRoutes = routes
+        lock.unlock()
 
-        let started = startAudioUnitsLocked(virtualDeviceID: virtualDeviceID, routes: routes)
+        let started = startAudioUnits(virtualDeviceID: virtualDeviceID, routes: routes)
         if started {
-            installWakeListenersAndTimerLocked(virtualDeviceID: virtualDeviceID)
+            installWakeListenersAndTimer(virtualDeviceID: virtualDeviceID)
         } else {
-            removeWakeListenersAndTimerLocked()
+            lock.lock()
             configuredVirtualID = 0
             configuredRoutes = []
+            lock.unlock()
         }
         let callback = onRunningStateChanged
-        lock.unlock()
+        opLock.unlock()
         callback?()
         return started
     }
 
     public func stop() {
+        opLock.lock()
+        removeWakeListenersAndTimer()
+        tearDownAudioUnits()
         lock.lock()
-        stopLocked()
+        configuredVirtualID = 0
+        configuredRoutes = []
+        activeRoutes = []
+        isStandby = false
         let callback = onRunningStateChanged
         lock.unlock()
+        opLock.unlock()
         callback?()
     }
 
-    private func startAudioUnitsLocked(virtualDeviceID: AudioDeviceID, routes: [SpatialEndpointRoute]) -> Bool {
+    private func startAudioUnits(virtualDeviceID: AudioDeviceID, routes: [SpatialEndpointRoute]) -> Bool {
         ringBuffer.reset()
 
         guard let (inUnit, inCtx) = createInputUnit(deviceID: virtualDeviceID) else {
@@ -529,6 +560,7 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             AudioOutputUnitStart(pair.unit)
         }
 
+        lock.lock()
         inputUnit = inUnit
         inputContext = inCtx
         outputUnits = createdOutputs
@@ -536,60 +568,53 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         activeRoutes = routes
         isRunning = true
         isStandby = false
+        lock.unlock()
         return true
     }
 
-    private func tearDownAudioUnitsLocked() {
-        if let inUnit = inputUnit {
+    private func tearDownAudioUnits() {
+        lock.lock()
+        let inUnit = inputUnit
+        let outs = outputUnits
+        inputUnit = nil
+        inputContext = nil
+        outputUnits.removeAll()
+        virtualInputID = 0
+        isRunning = false
+        lock.unlock()
+
+        // Dispose CoreAudio units strictly outside any lock to avoid AB-BA deadlocks with HAL threads
+        if let inUnit {
             AudioOutputUnitStop(inUnit)
             AudioUnitUninitialize(inUnit)
             AudioComponentInstanceDispose(inUnit)
         }
-        inputUnit = nil
-        inputContext = nil
-
-        for pair in outputUnits {
+        for pair in outs {
             AudioOutputUnitStop(pair.unit)
             AudioUnitUninitialize(pair.unit)
             AudioComponentInstanceDispose(pair.unit)
         }
-        outputUnits.removeAll()
-        virtualInputID = 0
-        isRunning = false
     }
 
-    private func stopLocked() {
-        removeWakeListenersAndTimerLocked()
-        tearDownAudioUnitsLocked()
-        configuredVirtualID = 0
-        configuredRoutes = []
-        activeRoutes = []
-        isStandby = false
-    }
-
-    private func installWakeListenersAndTimerLocked(virtualDeviceID: AudioDeviceID) {
-        removeWakeListenersAndTimerLocked()
+    private func installWakeListenersAndTimer(virtualDeviceID: AudioDeviceID) {
+        removeWakeListenersAndTimer()
 
         // Only auto-standby when the installed HAL driver supports v2+ wake notifications
         guard SpatialDriverInstaller.installedDriverVersion >= 2 else { return }
 
+        // Dispatch asynchronously so CoreAudio HAL property barriers never block on opLock/lock
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            self?.handleDriverWakeNotification()
+            self?.wakeQueue.async {
+                self?.handleDriverWakeNotification()
+            }
         }
-        wakeListenerBlock = listener
 
         var runningAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsRunning,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var changedAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceHasChanged,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectAddPropertyListenerBlock(virtualDeviceID, &runningAddr, wakeQueue, listener)
-        AudioObjectAddPropertyListenerBlock(virtualDeviceID, &changedAddr, wakeQueue, listener)
+        AudioObjectAddPropertyListenerBlock(virtualDeviceID, &runningAddr, listenerQueue, listener)
 
         let timer = DispatchSource.makeTimerSource(queue: wakeQueue)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
@@ -597,63 +622,83 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             self?.checkSilenceForStandby()
         }
         timer.resume()
+
+        lock.lock()
+        wakeListenerBlock = listener
+        wakeListenerDeviceID = virtualDeviceID
         idleTimer = timer
+        lock.unlock()
     }
 
-    private func removeWakeListenersAndTimerLocked() {
-        idleTimer?.cancel()
+    private func removeWakeListenersAndTimer() {
+        lock.lock()
+        let timer = idleTimer
+        let block = wakeListenerBlock
+        let devID = wakeListenerDeviceID
         idleTimer = nil
+        wakeListenerBlock = nil
+        wakeListenerDeviceID = 0
+        lock.unlock()
 
-        if let block = wakeListenerBlock, configuredVirtualID != 0 {
+        timer?.cancel()
+        if let block, devID != 0 {
             var runningAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyDeviceIsRunning,
                 mScope: kAudioObjectPropertyScopeGlobal,
                 mElement: kAudioObjectPropertyElementMain
             )
-            var changedAddr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceHasChanged,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            AudioObjectRemovePropertyListenerBlock(configuredVirtualID, &runningAddr, wakeQueue, block)
-            AudioObjectRemovePropertyListenerBlock(configuredVirtualID, &changedAddr, wakeQueue, block)
+            AudioObjectRemovePropertyListenerBlock(devID, &runningAddr, listenerQueue, block)
         }
-        wakeListenerBlock = nil
     }
 
     private func checkSilenceForStandby() {
+        opLock.lock()
         lock.lock()
-        guard isRunning, !isStandby, let ctx = inputContext,
-              SpatialDriverInstaller.installedDriverVersion >= 2 else {
-            lock.unlock()
-            return
+        let shouldStandby: Bool
+        if isRunning, !isStandby, let ctx = inputContext,
+           SpatialDriverInstaller.installedDriverVersion >= 2 {
+            let nowTicks = mach_absolute_time()
+            let lastTicks = ctx.lastSignalTime()
+            let deltaTicks = nowTicks >= lastTicks ? (nowTicks - lastTicks) : 0
+            let elapsedSec = Double(deltaTicks) * Double(Self.timebaseNumerDenom.0) / Double(Self.timebaseNumerDenom.1) / 1_000_000_000.0
+            shouldStandby = elapsedSec >= Self.idleTimeoutSeconds
+        } else {
+            shouldStandby = false
         }
-        let nowTicks = mach_absolute_time()
-        let lastTicks = ctx.lastSignalTime()
-        let deltaTicks = nowTicks >= lastTicks ? (nowTicks - lastTicks) : 0
-        let elapsedSec = Double(deltaTicks) * Double(Self.timebaseNumerDenom.0) / Double(Self.timebaseNumerDenom.1) / 1_000_000_000.0
-        guard elapsedSec >= Self.idleTimeoutSeconds else {
-            lock.unlock()
+        lock.unlock()
+
+        guard shouldStandby else {
+            opLock.unlock()
             return
         }
 
         // Stop AUHAL input/output units during silence so macOS mic indicator turns OFF
-        tearDownAudioUnitsLocked()
-        isStandby = true
+        tearDownAudioUnits()
+        lock.lock()
+        if configuredVirtualID != 0 {
+            isStandby = true
+        }
         let callback = onRunningStateChanged
         lock.unlock()
+        opLock.unlock()
         callback?()
     }
 
     private func handleDriverWakeNotification() {
+        opLock.lock()
         lock.lock()
-        guard isStandby, configuredVirtualID != 0, !configuredRoutes.isEmpty else {
-            lock.unlock()
+        let canWake = isStandby && configuredVirtualID != 0 && !configuredRoutes.isEmpty
+        let devID = configuredVirtualID
+        let routes = configuredRoutes
+        lock.unlock()
+
+        guard canWake else {
+            opLock.unlock()
             return
         }
-        let started = startAudioUnitsLocked(virtualDeviceID: configuredVirtualID, routes: configuredRoutes)
+        let started = startAudioUnits(virtualDeviceID: devID, routes: routes)
         let callback = onRunningStateChanged
-        lock.unlock()
+        opLock.unlock()
         if started {
             callback?()
         }
