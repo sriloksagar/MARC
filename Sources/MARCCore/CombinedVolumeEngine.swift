@@ -71,7 +71,19 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let combinedVol = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
         let controllableActive = activeEndpoints(from: disc.permittedEndpoints)
         let combinedMuted = !controllableActive.isEmpty && controllableActive.allSatisfy { $0.isMuted }
-        syncSpatialDSPRouter(endpoints: disc.permittedEndpoints, config: cfg)
+
+        // Keep managed Multi-Output / Spatial Audio routing synchronized on hotplug
+        // (e.g., when a Bluetooth speaker connects/disconnects) without overriding headphones.
+        let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
+        let allOut = coreAudio.allOutputDevices()
+        let isManaged = allOut.first(where: { $0.id == defaultID }).map {
+            $0.uid == SpatialDriverInstaller.driverUID || $0.isAggregate
+        } ?? false
+        if isManaged && disc.permittedEndpoints.count >= 2 {
+            _ = ensureMultiOutputDevice(switchToIt: true, forceSwitch: false)
+        } else {
+            syncSpatialDSPRouter(endpoints: disc.permittedEndpoints, config: cfg)
+        }
 
         return MultiVolumeSnapshot(
             combinedVolume: combinedVol,
@@ -119,8 +131,12 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
 
         spatialDSP.stop()
 
-        // If user already created their own Audio MIDI Setup Multi-Output, keep it and don't duplicate
-        if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
+        // Only reuse an existing Audio MIDI Setup Multi-Output if it contains every currently permitted speaker
+        let requiredIDs = Set(permitted.map(\.coreAudioID))
+        if let userMulti = allDevices.first(where: {
+            $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID &&
+            requiredIDs.isSubset(of: Set($0.subdeviceIDs))
+        }) {
             if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != userMulti.id {
                 coreAudio.setDefaultOutputDevice(userMulti.id)
             }
@@ -565,7 +581,11 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let permitted = endpoints.filter { $0.isIncluded && $0.coreAudioID != 0 }
         let allDevices = coreAudio.allOutputDevices()
         if permitted.count >= 2 {
-            if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
+            let requiredIDs = Set(permitted.map(\.coreAudioID))
+            if let userMulti = allDevices.first(where: {
+                $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID &&
+                requiredIDs.isSubset(of: Set($0.subdeviceIDs))
+            }) {
                 coreAudio.setDefaultOutputDevice(userMulti.id)
                 return
             }

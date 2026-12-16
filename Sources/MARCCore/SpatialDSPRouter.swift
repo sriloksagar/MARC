@@ -388,10 +388,10 @@ private let spatialOutputRenderProc: AURenderCallback = { inRefCon, _, _, _, inN
 
     let route = ctx.snapshotRoute()
     let writeHead = ring.currentWriteHead()
-    let baseLeadFrames: Int64 = 512 // ~10.7ms steady jitter margin
+    let baseLeadFrames: Int64 = 2048 // ~42.7ms headroom so 44.1kHz Bluetooth A2DP SRC bursts never underrun
     let desiredRead = writeHead - baseLeadFrames - Int64(route.delaySamples)
 
-    if ctx.readCursor < 0 || abs(ctx.readCursor - desiredRead) > 2048 {
+    if ctx.readCursor < 0 || abs(ctx.readCursor - desiredRead) > 6144 {
         ctx.readCursor = desiredRead
     }
     // Never read ahead of the ring buffer's written head
@@ -808,6 +808,8 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             AudioComponentInstanceDispose(unit)
             return nil
         }
+        var maxFrames: UInt32 = 4096
+        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, 4)
 
         let ctx = InputUnitContext(ring: ringBuffer)
         ctx.unit = unit
@@ -833,6 +835,8 @@ public final class SpatialDSPRouter: @unchecked Sendable {
             AudioComponentInstanceDispose(unit)
             return nil
         }
+        var maxFrames: UInt32 = 4096
+        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, 4)
 
         let ctx = OutputUnitContext(ring: ringBuffer, route: route)
         var cb = AURenderCallbackStruct(
