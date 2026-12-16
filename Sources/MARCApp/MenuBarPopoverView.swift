@@ -995,32 +995,34 @@ private struct CenteredPowerGlyph: Shape {
 private struct MagneticTabSwitch: View {
     @Binding var selection: MenuBarPopoverView.PopoverTab
     var namespace: Namespace.ID
+    @Environment(\.colorScheme) private var colorScheme
 
     private let tabs = MenuBarPopoverView.PopoverTab.allCases
     private let magnetGlow = Color(red: 0.14, green: 0.96, blue: 0.38)
 
     var body: some View {
+        let isLight = (colorScheme == .light)
+        let trackGradient = isLight
+            ? LinearGradient(colors: [Color.black.opacity(0.14), Color.black.opacity(0.07)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color.black.opacity(0.46), Color.black.opacity(0.26)], startPoint: .top, endPoint: .bottom)
+        let trackBorder = isLight
+            ? LinearGradient(colors: [Color.black.opacity(0.18), Color.white.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color.black.opacity(0.60), Color.white.opacity(0.11)], startPoint: .top, endPoint: .bottom)
+        let carriageGradient = isLight
+            ? LinearGradient(colors: [Color.white.opacity(0.98), Color(white: 0.91)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(white: 0.34), Color(white: 0.21)], startPoint: .top, endPoint: .bottom)
+        let carriageBorder = isLight
+            ? LinearGradient(colors: [Color.white, Color.black.opacity(0.16)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.06), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+
         GeometryReader { geo in
             ZStack {
-                // Machined dark track channel
+                // Machined track channel
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.black.opacity(0.46), Color.black.opacity(0.26)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .fill(trackGradient)
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.black.opacity(0.60), Color.white.opacity(0.11)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.85
-                            )
+                            .strokeBorder(trackBorder, lineWidth: 0.85)
                     )
 
                 HStack(spacing: 3) {
@@ -1033,14 +1035,16 @@ private struct MagneticTabSwitch: View {
                                 // Magnetic pole pin at every option slot
                                 ZStack {
                                     Circle()
-                                        .fill(Color.black.opacity(0.55))
+                                        .fill(Color.black.opacity(isLight ? 0.25 : 0.55))
                                         .frame(width: 6.5, height: 6.5)
                                     Circle()
                                         .fill(
                                             RadialGradient(
                                                 colors: isSelected
                                                     ? [Color.white.opacity(0.95), magnetGlow]
-                                                    : [Color(white: 0.45), Color(white: 0.22)],
+                                                    : (isLight
+                                                        ? [Color(white: 0.72), Color(white: 0.45)]
+                                                        : [Color(white: 0.45), Color(white: 0.22)]),
                                                 center: UnitPoint(x: 0.35, y: 0.30),
                                                 startRadius: 0.2,
                                                 endRadius: 3
@@ -1052,32 +1056,23 @@ private struct MagneticTabSwitch: View {
 
                                 Text(tab.rawValue)
                                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                    .foregroundStyle(
+                                        isSelected
+                                            ? (isLight ? Color.black.opacity(0.90) : Color.white.opacity(0.95))
+                                            : (isLight ? Color.black.opacity(0.62) : Color.white.opacity(0.58))
+                                    )
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background {
                                 if isSelected {
                                     // Raised magnetic slider carriage that smoothly glides across slots
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [Color(white: 0.34), Color(white: 0.21)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            )
-                                        )
+                                        .fill(carriageGradient)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .strokeBorder(
-                                                    LinearGradient(
-                                                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06), Color.black.opacity(0.55)],
-                                                        startPoint: .top,
-                                                        endPoint: .bottom
-                                                    ),
-                                                    lineWidth: 0.85
-                                                )
+                                                .strokeBorder(carriageBorder, lineWidth: 0.85)
                                         )
-                                        .shadow(color: .black.opacity(0.45), radius: 2.2, y: 1.2)
+                                        .shadow(color: .black.opacity(isLight ? 0.16 : 0.45), radius: 2.2, y: 1.2)
                                         .matchedGeometryEffect(id: "magneticTabSlider", in: namespace)
                                 }
                             }
