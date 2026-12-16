@@ -27,6 +27,8 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     public let discovery: DeviceDiscoveryEngine
     public let acousticLocator: AcousticLocator
     public let spatialDSP: SpatialDSPRouter
+    private var lastTopologyIDs: Set<String> = []
+    private let topologyLock = NSLock()
 
     public init(
         coreAudio: CoreAudioController = CoreAudioController(),
@@ -45,31 +47,56 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         var cfg = VolumeStateStore.load()
         let disc = discovery.detectOutputs(probeDDC: probeDDC, config: cfg)
 
-        // Ensure every controllable endpoint has anchor/custom entries initialized cleanly
+        // Ensure every controllable endpoint has anchor/custom entries initialized cleanly,
+        // and rebalance presets automatically when speakers (like high-wattage Bluetooth) join or leave.
         let controllable = disc.permittedEndpoints.filter { $0.isControllable }
+        var updatedEndpoints = disc.permittedEndpoints
         if !controllable.isEmpty {
-            var changed = false
-            for ep in controllable {
-                if cfg.customLevels[ep.id] == nil {
-                    cfg.customLevels[ep.id] = ep.volume
-                    changed = true
-                }
-                if cfg.anchorLevels[ep.id] == nil {
-                    cfg.anchorLevels[ep.id] = computeTargetLevel(for: ep, mode: cfg.balanceMode, allEndpoints: controllable, config: cfg)
-                    changed = true
-                }
+            let currentIDs = Set(controllable.map(\.id))
+            let prevIDs = topologyLock.withLock {
+                let p = lastTopologyIDs
+                lastTopologyIDs = currentIDs
+                return p
             }
-            if changed {
-                let vals = controllable.compactMap { cfg.anchorLevels[$0.id] }
-                if !vals.isEmpty {
-                    cfg.anchorMaster = clampMaster(vals.max() ?? 0.60)
+            let topologyChanged = !prevIDs.isEmpty && prevIDs != currentIDs
+            let hasNewEndpoint = controllable.contains(where: { cfg.anchorLevels[$0.id] == nil })
+            var changed = false
+
+            for ep in controllable where cfg.customLevels[ep.id] == nil {
+                cfg.customLevels[ep.id] = ep.volume
+                changed = true
+            }
+
+            if hasNewEndpoint || (topologyChanged && cfg.balanceMode != .custom) {
+                let fallback = computeCombined(endpoints: controllable, config: cfg)
+                let resolved = resolvedTargets(
+                    for: cfg.balanceMode,
+                    endpoints: controllable,
+                    fallbackCombined: fallback > 0.001 ? fallback : cfg.anchorMaster,
+                    config: &cfg
+                )
+                if cfg.balanceMode != .custom {
+                    for idx in updatedEndpoints.indices {
+                        let id = updatedEndpoints[idx].id
+                        if let target = resolved[id] {
+                            writeEndpointVolume(updatedEndpoints[idx], volume: target, syncDDC: false)
+                            updatedEndpoints[idx].volume = target
+                            if let maxDDC = updatedEndpoints[idx].maxDDCVolume {
+                                updatedEndpoints[idx].rawDDCVolume = Int(round(target * Double(max(maxDDC, 1))))
+                            }
+                        }
+                    }
                 }
+                changed = true
+            }
+
+            if changed {
                 VolumeStateStore.save(cfg)
             }
         }
 
-        let combinedVol = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
-        let controllableActive = activeEndpoints(from: disc.permittedEndpoints)
+        let combinedVol = computeCombined(endpoints: updatedEndpoints, config: cfg)
+        let controllableActive = activeEndpoints(from: updatedEndpoints)
         let combinedMuted = !controllableActive.isEmpty && controllableActive.allSatisfy { $0.isMuted }
 
         // Keep managed Multi-Output / Spatial Audio routing synchronized on hotplug
@@ -79,16 +106,16 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let isManaged = allOut.first(where: { $0.id == defaultID }).map {
             $0.uid == SpatialDriverInstaller.driverUID || $0.isAggregate
         } ?? false
-        if isManaged && disc.permittedEndpoints.count >= 2 {
+        if isManaged && updatedEndpoints.count >= 2 {
             _ = ensureMultiOutputDevice(switchToIt: true, forceSwitch: false)
         } else {
-            syncSpatialDSPRouter(endpoints: disc.permittedEndpoints, config: cfg)
+            syncSpatialDSPRouter(endpoints: updatedEndpoints, config: cfg)
         }
 
         return MultiVolumeSnapshot(
             combinedVolume: combinedVol,
             combinedMuted: combinedMuted,
-            endpoints: disc.permittedEndpoints,
+            endpoints: updatedEndpoints,
             excludedEndpoints: disc.excludedEndpoints,
             activeOutputName: disc.activeOutputName,
             isMultiOutputActive: disc.isMultiOutputActive,
@@ -199,7 +226,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         )
     }
 
-    // MARK: - Role-Based Mix Ratios
+    // MARK: - Role-Based Mix Ratios (Delegated to Modular VolumeMixEngine)
 
     public func computePresetLevels(
         for mode: BalanceMode,
@@ -207,83 +234,12 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         fallbackLevel: Double,
         config: SharedVolumeConfig
     ) -> [String: Double] {
-        let controllable = endpoints.filter { $0.isControllable }
-        guard !controllable.isEmpty else { return [:] }
-
-        var result: [String: Double] = [:]
-        for ep in controllable {
-            result[ep.id] = computeTargetLevel(for: ep, mode: mode, allEndpoints: controllable, fallbackLevel: fallbackLevel, config: config)
-        }
-        return result
-    }
-
-    private func computeTargetLevel(
-        for ep: AudioEndpoint,
-        mode: BalanceMode,
-        allEndpoints: [AudioEndpoint],
-        fallbackLevel: Double = 0.60,
-        config: SharedVolumeConfig
-    ) -> Double {
-        let hasExternalFullRange = allEndpoints.contains { $0.role == .externalFullRange }
-        let hasBuiltInCenter = allEndpoints.contains { $0.role == .nearFieldCenter }
-        let placement = config.spatialPlacements[ep.id] ?? .default
-
-        // Check if any controllable speaker is explicitly placed at Center (useful for Voice routing)
-        let centeredSpeakerIDs = Set(allEndpoints.filter {
-            (config.spatialPlacements[$0.id]?.direction ?? .center).isCenteredHorizontally
-        }.map { $0.id })
-
-        let base: Double
-        switch mode {
-        case .flat:
-            base = clamp01(fallbackLevel)
-
-        case .stereoMix:
-            if hasExternalFullRange {
-                switch ep.role {
-                case .externalFullRange: base = 0.75
-                case .displayStereo:     base = 0.45
-                case .bluetoothSpeaker:  base = 0.55
-                case .nearFieldCenter:   base = 0.30
-                }
-            } else {
-                switch ep.role {
-                case .nearFieldCenter:   base = 0.75
-                case .displayStereo:     base = 0.45
-                case .bluetoothSpeaker:  base = 0.55
-                case .externalFullRange: base = 0.75
-                }
-            }
-
-        case .voice:
-            // Prefer centered near-field speaker; if Mac was moved Left/Right while Display is Center, favor Center!
-            if !centeredSpeakerIDs.isEmpty && centeredSpeakerIDs.count < allEndpoints.count {
-                base = centeredSpeakerIDs.contains(ep.id) ? 0.80 : 0.22
-            } else if hasBuiltInCenter {
-                switch ep.role {
-                case .nearFieldCenter:   base = 0.80
-                case .displayStereo:     base = 0.20
-                case .externalFullRange: base = 0.25
-                case .bluetoothSpeaker:  base = 0.20
-                }
-            } else if hasExternalFullRange {
-                let firstExtID = allEndpoints.first(where: { $0.role == .externalFullRange })?.id
-                base = (ep.id == firstExtID) ? 0.80 : 0.25
-            } else {
-                base = 0.65
-            }
-
-        case .custom:
-            return clamp01(config.customLevels[ep.id] ?? ep.volume)
-        }
-
-        // Up / Down / Center preserve exact preset levels (75% / 45%)
-        var adjusted = base
-        if (placement.direction == .left || placement.direction == .right),
-           mode == .stereoMix && !centeredSpeakerIDs.isEmpty {
-            adjusted -= 0.05
-        }
-        return clamp01(adjusted)
+        VolumeMixEngine.computePresetLevels(
+            mode: mode,
+            endpoints: endpoints,
+            fallbackLevel: fallbackLevel,
+            config: config
+        )
     }
 
     // MARK: - Mapping Math
@@ -309,11 +265,8 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     }
 
     /// Computes each endpoint's linear scale ratio relative to the loudest anchored speaker
-    /// so presets (Stereo-Mix 75:45, Voice 80:20, Custom) keep their exact mix all the way to 100%.
+    /// so presets (Flat loudness-normalized, Stereo-Mix, Voice, Custom) keep their exact mix all the way to 100%.
     private func proportionalRatios(for endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> [String: Double] {
-        guard config.balanceMode != .flat else {
-            return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, 1.0) })
-        }
         let anchors = endpoints.map { ($0.id, clamp01(config.anchorLevels[$0.id] ?? $0.volume)) }
         let maxAnchor = anchors.map(\.1).max() ?? 0.0
         guard maxAnchor > 0.001 else {
@@ -416,10 +369,6 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         } else {
             targetCombined = clamp01(maxAnchor)
             config.modeCombinedLevels[mode.rawValue] = targetCombined
-        }
-
-        if mode == .flat {
-            return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, targetCombined) })
         }
 
         let ratios = proportionalRatios(for: endpoints, config: config)

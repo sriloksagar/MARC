@@ -37,6 +37,10 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("ServiceManagement")
             ]
+        ),
+        .testTarget(
+            name: "MARCCoreTests",
+            dependencies: ["MARCCore"]
         )
     ],
     swiftLanguageModes: [.v5]
