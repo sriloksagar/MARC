@@ -122,11 +122,11 @@ public enum SpatialMatrixCalculator {
                 }
             }
 
-            // Use hardware volume when device supports CoreAudio or DDC; fall back to software DSP gain when unsupported
+            // Use hardware volume when device supports CoreAudio or DDC; fall back to software DSP gain only for non-display unsupported devices
             let swGain: Float
             if ep.isMuted {
                 swGain = 0.0
-            } else if ep.controlKind == .unsupported {
+            } else if ep.controlKind == .unsupported && ep.role != .displayStereo {
                 swGain = Float(min(max(ep.volume, 0.0), 1.0))
             } else {
                 swGain = 1.0
@@ -190,7 +190,7 @@ public enum SpatialMatrixCalculator {
             return true
         }
         if active.contains(where: { ep in
-            ep.controlKind == .unsupported ||
+            (ep.controlKind == .unsupported && ep.role != .displayStereo) ||
             ep.role == .bluetoothSpeaker ||
             abs(config.customDelayMs[ep.id] ?? 0.0) > 0.5
         }) {

@@ -114,4 +114,19 @@ final class VolumeMixEngineTests: XCTestCase {
         let sideBenq = sideRoutes.first(where: { $0.endpointID == "benq" })!
         XCTAssertEqual(sideBenq.lToL, 0.22, accuracy: 0.001)
     }
+
+    func testDisplayMonitorWithZeroFallbackVolumeNeverGetsMutedInDSP() {
+        let mac = makeEndpoint(id: "mac", name: "Mac mini Speakers", role: .nearFieldCenter)
+        let benqUnsupported = makeEndpoint(id: "benq", name: "BenQ MA270U", role: .displayStereo, controlKind: .unsupported, volume: 0.0)
+        var cfg = SharedVolumeConfig.default
+        cfg.spatialPlacements["mac"] = SpatialPlacement(direction: .center, gridCol: 1, gridRow: 1)
+        cfg.spatialPlacements["benq"] = SpatialPlacement(direction: .up, gridCol: 1, gridRow: 0)
+
+        let coreAudio = CoreAudioController()
+        XCTAssertFalse(SpatialMatrixCalculator.requiresDSP(endpoints: [mac, benqUnsupported], config: cfg, coreAudio: coreAudio))
+
+        let routes = SpatialMatrixCalculator.computeRoutes(endpoints: [mac, benqUnsupported], config: cfg, coreAudio: coreAudio)
+        let benqRoute = routes.first(where: { $0.endpointID == "benq" })!
+        XCTAssertEqual(benqRoute.softwareGain, 1.0, accuracy: 0.001)
+    }
 }

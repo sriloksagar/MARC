@@ -61,11 +61,24 @@ public final class DDCDisplayManager: @unchecked Sendable {
     private let ddcQueue = DispatchQueue(label: "com.srilok.marc.ddc", qos: .userInteractive)
     private let stateLock = NSLock()
     private var channelsByKey: [String: DisplayChannel] = [:]
+    private var cachedDevicesByKey: [String: DDCDisplayDevice] = [:]
 
     public init() {}
 
+    public func cachedDisplays() -> [DDCDisplayDevice] {
+        stateLock.withLock {
+            cachedDevicesByKey.values.sorted { $0.unit < $1.unit }
+        }
+    }
+
     public func discoverAllDisplays(probeAudio: Bool = true) -> [DDCDisplayDevice] {
-        ddcQueue.sync {
+        if !probeAudio {
+            let cached = cachedDisplays()
+            if !cached.isEmpty {
+                return cached
+            }
+        }
+        return ddcQueue.sync {
             discoverLocked(probeAudio: probeAudio)
         }
     }
@@ -106,6 +119,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
     public func scheduleVolume(forKey key: String, normalized: Double) {
         let clamped = min(max(normalized, 0.0), 1.0)
         stateLock.lock()
+        updateCachedDeviceLocked(key: key, volume: clamped, muted: clamped > 0.001 ? false : nil)
         guard let ch = channelsByKey[key] else {
             stateLock.unlock()
             ddcQueue.async { [weak self] in
@@ -131,6 +145,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
 
     public func scheduleMute(forKey key: String, muted: Bool) {
         stateLock.lock()
+        updateCachedDeviceLocked(key: key, volume: nil, muted: muted)
         guard let ch = channelsByKey[key] else {
             stateLock.unlock()
             ddcQueue.async { [weak self] in
@@ -165,6 +180,11 @@ public final class DDCDisplayManager: @unchecked Sendable {
             }
             let raw = UInt16(round(clamped * Double(max(ch.maxVolume, 1))))
             let ok = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
+            if ok {
+                stateLock.withLock {
+                    updateCachedDeviceLocked(key: key, volume: clamped, muted: clamped > 0 ? false : nil)
+                }
+            }
             if ok && clamped > 0 {
                 if let mute = readVCPLocked(ch.service, vcp: VCP.audioMute), mute.current == 1 {
                     usleep(25_000)
@@ -181,7 +201,13 @@ public final class DDCDisplayManager: @unchecked Sendable {
             guard let ch = channelsByKey[key] ?? discoverAndGetChannelLocked(key: key) else {
                 return false
             }
-            return writeVCPLocked(ch.service, vcp: VCP.audioMute, value: muted ? 1 : 2)
+            let ok = writeVCPLocked(ch.service, vcp: VCP.audioMute, value: muted ? 1 : 2)
+            if ok {
+                stateLock.withLock {
+                    updateCachedDeviceLocked(key: key, volume: nil, muted: muted)
+                }
+            }
+            return ok
         }
     }
 
@@ -237,7 +263,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
                 let mute = readVCPLocked(av, vcp: VCP.audioMute)
                 let isMuted = (mute?.current == 1)
                 let norm = min(max(Double(vol.current) / Double(maxVal), 0.0), 1.0)
-                devices.append(DDCDisplayDevice(
+                let dev = DDCDisplayDevice(
                     key: key,
                     unit: unit,
                     edidHexPrefix: edidPrefix,
@@ -246,7 +272,15 @@ public final class DDCDisplayManager: @unchecked Sendable {
                     maxVolume: maxVal,
                     normalizedVolume: norm,
                     isMuted: isMuted
-                ))
+                )
+                devices.append(dev)
+                stateLock.withLock {
+                    cachedDevicesByKey[key] = dev
+                }
+            } else if let prev = stateLock.withLock({ cachedDevicesByKey[key] }), prev.supportsAudioVolume {
+                let ch = DisplayChannel(key: key, unit: unit, edidHexPrefix: edidPrefix, service: av, maxVolume: prev.maxVolume)
+                newChannels[key] = ch
+                devices.append(prev)
             } else {
                 devices.append(DDCDisplayDevice(
                     key: key,
@@ -266,6 +300,23 @@ public final class DDCDisplayManager: @unchecked Sendable {
         stateLock.unlock()
 
         return devices
+    }
+
+    private func updateCachedDeviceLocked(key: String, volume: Double?, muted: Bool?) {
+        guard let existing = cachedDevicesByKey[key] else { return }
+        let nextVol = volume ?? existing.normalizedVolume
+        let nextRaw = volume.map { Int(round($0 * Double(max(existing.maxVolume, 1)))) } ?? existing.rawVolume
+        let nextMuted = muted ?? existing.isMuted
+        cachedDevicesByKey[key] = DDCDisplayDevice(
+            key: key,
+            unit: existing.unit,
+            edidHexPrefix: existing.edidHexPrefix,
+            supportsAudioVolume: existing.supportsAudioVolume,
+            rawVolume: nextRaw,
+            maxVolume: existing.maxVolume,
+            normalizedVolume: nextVol,
+            isMuted: nextMuted
+        )
     }
 
     private func readChannelStateLocked(_ ch: DisplayChannel) -> DDCDisplayDevice? {

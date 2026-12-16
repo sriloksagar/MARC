@@ -19,7 +19,7 @@ public final class DeviceDiscoveryEngine: @unchecked Sendable {
         let isMulti = (activeOut?.isAggregate ?? false) || isSpatialVirtualActive
         let multiSubIDs: Set<AudioDeviceID> = Set(activeOut?.subdeviceIDs ?? [])
 
-        let ddcDisplays = probeDDC ? ddcManager.discoverAllDisplays(probeAudio: true) : []
+        let ddcDisplays = probeDDC ? ddcManager.discoverAllDisplays(probeAudio: true) : ddcManager.cachedDisplays()
         var usedDDCKeys = Set<String>()
 
         var permitted: [AudioEndpoint] = []
