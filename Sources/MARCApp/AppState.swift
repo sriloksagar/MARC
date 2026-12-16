@@ -61,7 +61,7 @@ public final class AppState: ObservableObject {
     @Published public var defaultOutputID: AudioDeviceID = 0
 
     @Published public var balanceMode: BalanceMode = .stereoMix
-    @Published public var popoverSize: CGSize = CGSize(width: 440, height: 445)
+    @Published public var popoverSize: CGSize = CGSize(width: 440, height: 488)
     @Published public var spatialMode: SpatialArrangementMode = .manual
     @Published public var spatialPlacements: [String: SpatialPlacement] = [:]
     @Published public var isAcousticScanning: Bool = false
@@ -680,7 +680,7 @@ public final class AppState: ObservableObject {
         let frame = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let w = round(min(max(frame.width * 0.25, 390), 468))
-        let h = round(min(max(frame.height * 0.42, 420), 455))
+        let h = round(min(max(frame.height * 0.46, 472), 492))
         let next = CGSize(width: w, height: h)
         if popoverSize != next {
             popoverSize = next

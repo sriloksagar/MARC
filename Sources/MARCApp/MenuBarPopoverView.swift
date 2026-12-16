@@ -26,17 +26,19 @@ public struct MenuBarPopoverView: View {
         VStack(spacing: 12) {
             headerBar
 
-            ScrollView(.vertical, showsIndicators: true) {
-                switch selectedTab {
-                case .volumes:
-                    volumesSection
-                case .spatial:
-                    spatialSection
-                case .shortcuts:
+            switch selectedTab {
+            case .volumes:
+                volumesSection
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            case .spatial:
+                spatialSection
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            case .shortcuts:
+                ScrollView(.vertical, showsIndicators: true) {
                     shortcutsSection
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(14)
         .frame(width: state.popoverSize.width, height: state.popoverSize.height)
@@ -102,7 +104,7 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        let faderHeight = max(126, min(162, state.popoverSize.height - 292))
+        let faderHeight = max(134, min(154, state.popoverSize.height - 336))
         let boxControlHeight: CGFloat = 26
         let leftBoxWidth = max(128, min(144, round(state.popoverSize.width * 0.305)))
         let isLocked = !state.balanceMode.allowsIndividualControl
@@ -644,109 +646,145 @@ public struct MenuBarPopoverView: View {
     // MARK: - Shortcuts Tab
 
     private var shortcutsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            // Top Left-Right Bounding Row: Magic Keyboard Keys (Left) | Preferences (Right)
+            HStack(alignment: .top, spacing: 8) {
+                // Top-Left: Magic Keyboard Keys (F10 / F11 / F12)
                 VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { state.magicKeysEnabled },
-                        set: { state.setMagicKeysEnabled($0) }
-                    )) {
-                        Text("Magic Keyboard Keys (F10 / F11 / F12)")
-                            .font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Magic Keyboard")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                            Text("F10 / F11 / F12")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Toggle("", isOn: Binding(
+                            get: { state.magicKeysEnabled },
+                            set: { state.setMagicKeysEnabled($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
                     }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
 
                     if state.magicKeysEnabled {
                         Toggle(isOn: Binding(
                             get: { state.magicKeysOnlyForMultiOutput },
                             set: { state.setMagicKeysOnlyForMultiOutput($0) }
                         )) {
-                            Text("Only when active output lacks volume")
-                                .font(.system(size: 11))
+                            Text("Only if output lacks volume")
+                                .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
                         if !state.mediaKeyTapActive {
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(state.accessibilityGranted
-                                     ? "Event tap blocked — check Input Monitoring & Accessibility."
-                                     : "Needs Accessibility (remove old MARC with – and re-add after rebuilds).")
-                                    .font(.system(size: 10))
+                                     ? "Check Input Monitoring & Accessibility."
+                                     : "Remove old MARC (–) & re-add if listed.")
+                                    .font(.system(size: 9.5))
                                     .foregroundStyle(.orange)
-                                HStack(spacing: 6) {
-                                    Button("Request Prompt") {
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                HStack(spacing: 5) {
+                                    Button("Request") {
                                         state.requestAccessibilityPrompt()
                                     }
-                                    .controlSize(.small)
+                                    .controlSize(.mini)
                                     .buttonStyle(.borderedProminent)
-                                    Button("Open Settings") {
+                                    Button("Settings") {
                                         state.openAccessibilitySettings()
                                     }
-                                    .controlSize(.small)
+                                    .controlSize(.mini)
                                     .buttonStyle(.bordered)
                                 }
                             }
                         } else {
-                            Label("Magic Keyboard volume keys active", systemImage: "checkmark.circle.fill")
-                                .font(.system(size: 10.5, weight: .medium))
+                            Label("Active", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.green)
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+                .padding(9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75))
 
-                shortcutGroupCard(title: "Combined Volume", actions: [.combinedUp, .combinedDown, .combinedMute])
-                shortcutGroupCard(title: "Mac Built-in Volume", actions: [.macUp, .macDown, .macMute])
-                shortcutGroupCard(title: "Display Speaker Volume", actions: [.desktopUp, .desktopDown, .desktopMute])
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { state.showHUD },
-                        set: { state.setShowHUD($0) }
-                    )) {
+                // Top-Right: Show on-screen volume HUD + Launch MARC at login
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
                         Text("Show on-screen volume HUD")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Toggle("", isOn: Binding(
+                            get: { state.showHUD },
+                            set: { state.setShowHUD($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
                     }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
 
-                    Toggle(isOn: Binding(
-                        get: { state.launchAtLogin },
-                        set: { state.toggleLaunchAtLogin($0) }
-                    )) {
+                    HStack(spacing: 6) {
                         Text("Launch MARC at login")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Toggle("", isOn: Binding(
+                            get: { state.launchAtLogin },
+                            set: { state.toggleLaunchAtLogin($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
                     }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
 
-                HStack {
-                    Spacer()
-                    Button("Reset Default Shortcuts") {
-                        state.resetDefaultBindings()
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.bordered)
+                    Spacer(minLength: 0)
                 }
+                .padding(9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            shortcutGroupCard(title: "Combined Volume", actions: [.combinedUp, .combinedDown, .combinedMute])
+            shortcutGroupCard(title: "Mac Built-in Volume", actions: [.macUp, .macDown, .macMute])
+            shortcutGroupCard(title: "Display Speaker Volume", actions: [.desktopUp, .desktopDown, .desktopMute])
+
+            HStack {
+                Spacer()
+                Button("Reset Default Shortcuts") {
+                    state.resetDefaultBindings()
+                }
+                .controlSize(.small)
+                .buttonStyle(.bordered)
             }
         }
+    }
 
     private func shortcutGroupCard(title: String, actions: [ShortcutActionID]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             ForEach(actions) { action in
                 HStack {
                     Text(action.title)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                     Spacer()
 
                     let isRecording = (recordingAction == action)
@@ -758,10 +796,10 @@ public struct MenuBarPopoverView: View {
                         }
                     } label: {
                         Text(isRecording ? "Press keys…" : HotkeyManager.displayString(for: state.bindings[action]))
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(isRecording ? Color.white : Color.primary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(isRecording ? Color.accentColor : Color.primary.opacity(0.08))
@@ -774,7 +812,7 @@ public struct MenuBarPopoverView: View {
                             state.updateBinding(action, combo: nil)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -783,8 +821,9 @@ public struct MenuBarPopoverView: View {
                 }
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75))
     }
 
     // MARK: - Inline Shortcut Recorder
