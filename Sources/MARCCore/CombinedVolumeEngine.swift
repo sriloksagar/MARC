@@ -130,19 +130,15 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
 
         let currentCombined = computeCombined(endpoints: disc.permittedEndpoints, config: cfg)
-        let computed = computePresetLevels(for: cfg.balanceMode, endpoints: controllable, fallbackLevel: currentCombined, config: cfg)
-        if !computed.isEmpty {
-            for (id, lvl) in computed {
-                cfg.anchorLevels[id] = lvl
-            }
-            cfg.anchorMaster = clampMaster(computed.values.max() ?? 0.60)
+        let resolved = resolvedTargets(for: cfg.balanceMode, endpoints: controllable, fallbackCombined: currentCombined, config: &cfg)
+        if !resolved.isEmpty {
             VolumeStateStore.save(cfg)
         }
 
-        // If currently on a preset mode (not Custom), apply the newly computed ratios to hardware
+        // If currently on a preset mode (not Custom), apply the newly computed ratios scaled to this mode's saved level
         if cfg.balanceMode != .custom {
             for ep in controllable {
-                if let target = computed[ep.id] {
+                if let target = resolved[ep.id] {
                     writeEndpointVolume(ep, volume: target, syncDDC: syncDDC)
                 }
             }
@@ -307,10 +303,11 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     public func setCombinedVolume(
         _ target: Double,
         endpoints: [AudioEndpoint],
-        syncDDC: Bool = false
+        syncDDC: Bool = false,
+        persistModeLevel: Bool = true
     ) -> [String: Double] {
         let m = clamp01(target)
-        let cfg = VolumeStateStore.load()
+        var cfg = VolumeStateStore.load()
         let active = activeEndpoints(from: endpoints)
         let ratios = proportionalRatios(for: active, config: cfg)
         var applied: [String: Double] = [:]
@@ -322,6 +319,21 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             if m > 0.001 && ep.isMuted {
                 writeEndpointMute(ep, muted: false, syncDDC: syncDDC)
             }
+        }
+
+        if persistModeLevel {
+            if cfg.balanceMode == .custom {
+                for (id, val) in applied {
+                    cfg.customLevels[id] = val
+                    cfg.anchorLevels[id] = val
+                }
+                if !applied.isEmpty {
+                    cfg.anchorMaster = clampMaster(applied.values.max() ?? 0.60)
+                }
+            } else {
+                cfg.modeCombinedLevels[cfg.balanceMode.rawValue] = m
+            }
+            VolumeStateStore.save(cfg)
         }
         return applied
     }
@@ -340,6 +352,41 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
     }
 
+    private func resolvedTargets(
+        for mode: BalanceMode,
+        endpoints: [AudioEndpoint],
+        fallbackCombined: Double,
+        config: inout SharedVolumeConfig
+    ) -> [String: Double] {
+        let presetAnchors = computePresetLevels(for: mode, endpoints: endpoints, fallbackLevel: fallbackCombined, config: config)
+        for (id, val) in presetAnchors {
+            config.anchorLevels[id] = clamp01(val)
+        }
+        guard !presetAnchors.isEmpty else { return [:] }
+
+        let maxAnchor = presetAnchors.values.max() ?? 0.60
+        config.anchorMaster = clampMaster(maxAnchor)
+
+        if mode == .custom {
+            return presetAnchors
+        }
+
+        let targetCombined: Double
+        if let saved = config.modeCombinedLevels[mode.rawValue] {
+            targetCombined = clamp01(saved)
+        } else {
+            targetCombined = clamp01(maxAnchor)
+            config.modeCombinedLevels[mode.rawValue] = targetCombined
+        }
+
+        if mode == .flat {
+            return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, targetCombined) })
+        }
+
+        let ratios = proportionalRatios(for: endpoints, config: config)
+        return Dictionary(uniqueKeysWithValues: endpoints.map { ($0.id, clamp01(targetCombined * (ratios[$0.id] ?? 1.0))) })
+    }
+
     @discardableResult
     public func applyBalanceMode(
         _ mode: BalanceMode,
@@ -349,15 +396,13 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     ) -> [String: Double] {
         var cfg = VolumeStateStore.load()
         let active = activeEndpoints(from: endpoints)
+        let previousMode = cfg.balanceMode
+        if previousMode != mode && previousMode != .custom {
+            cfg.modeCombinedLevels[previousMode.rawValue] = clamp01(currentCombined)
+        }
         cfg.balanceMode = mode
 
-        let targets = computePresetLevels(for: mode, endpoints: active, fallbackLevel: currentCombined, config: cfg)
-        for (id, val) in targets {
-            cfg.anchorLevels[id] = clamp01(val)
-        }
-        if !targets.isEmpty {
-            cfg.anchorMaster = clampMaster(targets.values.max() ?? 0.60)
-        }
+        let targets = resolvedTargets(for: mode, endpoints: active, fallbackCombined: currentCombined, config: &cfg)
         VolumeStateStore.save(cfg)
 
         for ep in active {

@@ -45,6 +45,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
     public var anchorMaster: Double
     public var anchorLevels: [String: Double]
     public var customLevels: [String: Double]
+    public var modeCombinedLevels: [String: Double]
     public var forceIncludedIDs: Set<String>
     public var forceExcludedIDs: Set<String>
     public var spatialMode: SpatialArrangementMode
@@ -55,6 +56,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         anchorMaster: 0.60,
         anchorLevels: [:],
         customLevels: [:],
+        modeCombinedLevels: [:],
         forceIncludedIDs: [],
         forceExcludedIDs: [],
         spatialMode: .manual,
@@ -66,6 +68,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         anchorMaster: Double = 0.60,
         anchorLevels: [String: Double] = [:],
         customLevels: [String: Double] = [:],
+        modeCombinedLevels: [String: Double] = [:],
         forceIncludedIDs: Set<String> = [],
         forceExcludedIDs: Set<String> = [],
         spatialMode: SpatialArrangementMode = .manual,
@@ -75,6 +78,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         self.anchorMaster = anchorMaster
         self.anchorLevels = anchorLevels
         self.customLevels = customLevels
+        self.modeCombinedLevels = modeCombinedLevels
         self.forceIncludedIDs = forceIncludedIDs
         self.forceExcludedIDs = forceExcludedIDs
         self.spatialMode = spatialMode
@@ -83,7 +87,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
 
     // Backwards-compatible decoding for v1/v2 config.json
     private enum CodingKeys: String, CodingKey {
-        case balanceMode, anchorMaster, anchorLevels, customLevels, forceIncludedIDs, forceExcludedIDs
+        case balanceMode, anchorMaster, anchorLevels, customLevels, modeCombinedLevels, forceIncludedIDs, forceExcludedIDs
         case spatialMode, spatialPlacements
         case anchorMac, anchorDesktop
     }
@@ -94,6 +98,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         anchorMaster = (try? c.decode(Double.self, forKey: .anchorMaster)) ?? 0.60
         anchorLevels = (try? c.decode([String: Double].self, forKey: .anchorLevels)) ?? [:]
         customLevels = (try? c.decode([String: Double].self, forKey: .customLevels)) ?? [:]
+        modeCombinedLevels = (try? c.decode([String: Double].self, forKey: .modeCombinedLevels)) ?? [:]
         forceIncludedIDs = (try? c.decode(Set<String>.self, forKey: .forceIncludedIDs)) ?? []
         forceExcludedIDs = (try? c.decode(Set<String>.self, forKey: .forceExcludedIDs)) ?? []
         spatialMode = (try? c.decode(SpatialArrangementMode.self, forKey: .spatialMode)) ?? .manual
@@ -116,6 +121,7 @@ public struct SharedVolumeConfig: Codable, Equatable, Sendable {
         try c.encode(anchorMaster, forKey: .anchorMaster)
         try c.encode(anchorLevels, forKey: .anchorLevels)
         try c.encode(customLevels, forKey: .customLevels)
+        try c.encode(modeCombinedLevels, forKey: .modeCombinedLevels)
         try c.encode(forceIncludedIDs, forKey: .forceIncludedIDs)
         try c.encode(forceExcludedIDs, forKey: .forceExcludedIDs)
         try c.encode(spatialMode, forKey: .spatialMode)

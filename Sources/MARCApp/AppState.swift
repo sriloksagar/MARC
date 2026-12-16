@@ -301,7 +301,7 @@ public final class AppState: ObservableObject {
             isPowerOn = true
         }
 
-        let applied = engine.setCombinedVolume(clamped, endpoints: endpoints, syncDDC: false)
+        let applied = engine.setCombinedVolume(clamped, endpoints: endpoints, syncDDC: false, persistModeLevel: !isEditing)
         for idx in endpoints.indices {
             let id = endpoints[idx].id
             if let newVol = applied[id] {
@@ -439,6 +439,7 @@ public final class AppState: ObservableObject {
                     endpoints[idx].rawDDCVolume = Int(round(val * Double(max(maxDDC, 1))))
                 }
                 if val > 0.001 {
+                    preStandbyVolumes[id] = val
                     endpoints[idx].isMuted = false
                     isPowerOn = true
                 }
@@ -666,6 +667,7 @@ public final class AppState: ObservableObject {
                     endpoints[idx].rawDDCVolume = Int(round(val * Double(max(maxDDC, 1))))
                 }
                 if val > 0.001 {
+                    preStandbyVolumes[id] = val
                     endpoints[idx].isMuted = false
                     isPowerOn = true
                 }
