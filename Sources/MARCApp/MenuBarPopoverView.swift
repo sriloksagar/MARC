@@ -66,7 +66,18 @@ public struct MenuBarPopoverView: View {
                     }
                 )
 
-                Spacer()
+                Spacer(minLength: 4)
+
+                if !state.discoverySummary.isEmpty {
+                    Text(state.discoverySummary)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(height: topControlHeight, alignment: .center)
+                }
+
+                Spacer(minLength: 4)
 
                 Text("MARC")
                     .font(.custom("Montserrat-BoldItalic", size: 21))
@@ -82,7 +93,8 @@ public struct MenuBarPopoverView: View {
                 title: \.rawValue,
                 namespace: tabMagnetNamespace,
                 height: 30,
-                fontSize: 11.5
+                fontSize: 11.5,
+                showMagnetDots: false
             )
         }
     }
@@ -153,11 +165,13 @@ public struct MenuBarPopoverView: View {
                         title: \.label,
                         namespace: modeMagnetNamespace,
                         height: boxControlHeight,
-                        fontSize: 10.2,
-                        dotSize: 3.8,
-                        hSpacing: 3.5,
+                        fontSize: 10.0,
+                        dotSize: 3.5,
+                        hSpacing: 3.0,
                         trackSpacing: 2,
-                        innerPadding: 2.5
+                        innerPadding: 2.5,
+                        showMagnetDots: true,
+                        uniformFontSize: true
                     )
 
                     if state.endpoints.isEmpty {
@@ -287,13 +301,6 @@ public struct MenuBarPopoverView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.orange.opacity(0.10))
                 )
-            }
-
-            if !state.discoverySummary.isEmpty {
-                Text(state.discoverySummary)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
         }
     }
@@ -1016,6 +1023,8 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
     var hSpacing: CGFloat = 5
     var trackSpacing: CGFloat = 3
     var innerPadding: CGFloat = 3
+    var showMagnetDots: Bool = true
+    var uniformFontSize: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     private let magnetGlow = Color(red: 0.14, green: 0.96, blue: 0.38)
@@ -1053,38 +1062,41 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
                             selectOption(option)
                         } label: {
                             HStack(spacing: hSpacing) {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color.black.opacity(isLight ? 0.25 : 0.55))
-                                        .frame(width: dotSize + 2, height: dotSize + 2)
-                                    Circle()
-                                        .fill(
-                                            RadialGradient(
-                                                colors: isSelected
-                                                    ? [Color.white.opacity(0.95), magnetGlow]
-                                                    : (isLight
-                                                        ? [Color(white: 0.72), Color(white: 0.45)]
-                                                        : [Color(white: 0.45), Color(white: 0.22)]),
-                                                center: UnitPoint(x: 0.35, y: 0.30),
-                                                startRadius: 0.2,
-                                                endRadius: dotSize * 0.7
+                                if showMagnetDots {
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color.black.opacity(isLight ? 0.25 : 0.55))
+                                            .frame(width: dotSize + 2, height: dotSize + 2)
+                                        Circle()
+                                            .fill(
+                                                RadialGradient(
+                                                    colors: isSelected
+                                                        ? [Color.white.opacity(0.95), magnetGlow]
+                                                        : (isLight
+                                                            ? [Color(white: 0.72), Color(white: 0.45)]
+                                                            : [Color(white: 0.45), Color(white: 0.22)]),
+                                                    center: UnitPoint(x: 0.35, y: 0.30),
+                                                    startRadius: 0.2,
+                                                    endRadius: dotSize * 0.7
+                                                )
                                             )
-                                        )
-                                        .frame(width: dotSize, height: dotSize)
-                                        .shadow(color: isSelected ? magnetGlow.opacity(0.85) : .clear, radius: 2.8)
+                                            .frame(width: dotSize, height: dotSize)
+                                            .shadow(color: isSelected ? magnetGlow.opacity(0.85) : .clear, radius: 2.8)
+                                    }
                                 }
 
                                 Text(title(option))
                                     .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                    .fixedSize(horizontal: uniformFontSize, vertical: false)
+                                    .minimumScaleFactor(uniformFontSize ? 1.0 : 0.75)
                                     .foregroundStyle(
                                         isSelected
                                             ? (isLight ? Color.black.opacity(0.90) : Color.white.opacity(0.95))
                                             : (isLight ? Color.black.opacity(0.62) : Color.white.opacity(0.58))
                                     )
                             }
-                            .padding(.horizontal, 3)
+                            .padding(.horizontal, 4)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background {
                                 if isSelected {
