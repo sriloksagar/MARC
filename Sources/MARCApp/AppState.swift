@@ -105,6 +105,8 @@ public final class AppState: ObservableObject {
     private var stateEpoch: Int = 0
     private var ddcPostToggleWorkItem: DispatchWorkItem?
     private weak var lastScreen: NSScreen?
+    private var lastSyncedVirtualVolume: Double?
+    private var lastSyncedVirtualMuted: Bool?
 
     private let defaults = UserDefaults.standard
     private let bindingsKey = "com.srilok.marc.bindings"
@@ -271,9 +273,17 @@ public final class AppState: ObservableObject {
 
         if !isDraggingCombined && draggingEndpointID == nil {
             endpoints = merged
-            let coreAudioIDs = merged.filter { $0.controlKind == .coreAudio }.map { $0.coreAudioID }
-            engine.coreAudio.startObserving(deviceIDs: coreAudioIDs)
+            var observedIDs = merged.filter { $0.controlKind == .coreAudio }.map { $0.coreAudioID }
+            if let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) {
+                observedIDs.append(virtualID)
+            }
+            engine.coreAudio.startObserving(deviceIDs: observedIDs)
             recomputeCombinedDisplay()
+            if let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio),
+               defaultOutputID == virtualID,
+               lastSyncedVirtualVolume == nil {
+                syncVirtualDeviceState(volume: combinedVolume, muted: combinedMuted)
+            }
         }
         refreshSpatialDriverStatus()
         updatePopoverSize(for: lastScreen)
@@ -328,6 +338,7 @@ public final class AppState: ObservableObject {
         }
 
         let applied = engine.setCombinedVolume(clamped, endpoints: endpoints, syncDDC: false, persistModeLevel: !isEditing)
+        syncVirtualDeviceState(volume: clamped, muted: combinedMuted)
         for idx in endpoints.indices {
             let id = endpoints[idx].id
             if let newVol = applied[id] {
@@ -418,6 +429,7 @@ public final class AppState: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
         }
         _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
+        syncVirtualDeviceState(volume: combinedVolume, muted: muted)
         refreshSpatialDriverStatus()
     }
 
@@ -443,6 +455,7 @@ public final class AppState: ObservableObject {
         engine.setEndpointVolume(endpoints[idx], volume: clamped, allEndpoints: endpoints, syncDDC: false)
         _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
         recomputeCombinedDisplay()
+        syncVirtualDeviceState(volume: combinedVolume, muted: combinedMuted)
         refreshSpatialDriverStatus()
     }
 
@@ -455,6 +468,7 @@ public final class AppState: ObservableObject {
         engine.setEndpointMute(endpoints[idx], muted: next, syncDDC: false)
         _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: VolumeStateStore.load())
         recomputeCombinedDisplay()
+        syncVirtualDeviceState(volume: combinedVolume, muted: combinedMuted)
         refreshSpatialDriverStatus()
     }
 
@@ -478,6 +492,7 @@ public final class AppState: ObservableObject {
             }
         }
         recomputeCombinedDisplay()
+        syncVirtualDeviceState(volume: combinedVolume, muted: combinedMuted)
     }
 
     public func selectOutputDevice(_ id: AudioDeviceID) {
@@ -854,8 +869,42 @@ public final class AppState: ObservableObject {
     private func setupCoreAudioCallbacks() {
         engine.coreAudio.onChange = { [weak self] in
             Task { @MainActor in
-                self?.refreshAll(probeDDC: false)
+                guard let self else { return }
+                self.consumeVirtualDeviceExternalChangeIfAny()
+                self.refreshAll(probeDDC: false)
             }
+        }
+    }
+
+    private func syncVirtualDeviceState(volume: Double, muted: Bool) {
+        guard let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) else { return }
+        let clamped = min(max(volume, 0.0), 1.0)
+        lastSyncedVirtualVolume = clamped
+        lastSyncedVirtualMuted = muted
+        if let curVol = engine.coreAudio.getVolume(deviceID: virtualID), abs(curVol - clamped) > 0.004 {
+            engine.coreAudio.setVolume(deviceID: virtualID, volume: clamped)
+        }
+        if let curMute = engine.coreAudio.getMute(deviceID: virtualID), curMute != muted {
+            engine.coreAudio.setMute(deviceID: virtualID, muted: muted)
+        }
+    }
+
+    private func consumeVirtualDeviceExternalChangeIfAny() {
+        guard let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio),
+              engine.coreAudio.defaultOutputDeviceID() == virtualID else {
+            return
+        }
+        if let vMute = engine.coreAudio.getMute(deviceID: virtualID),
+           let prevMute = lastSyncedVirtualMuted,
+           vMute != prevMute {
+            lastSyncedVirtualMuted = vMute
+            applyMuteTransition(muted: vMute, updatePowerState: !vMute ? true : isPowerOn)
+        }
+        if let vVol = engine.coreAudio.getVolume(deviceID: virtualID),
+           let prevVol = lastSyncedVirtualVolume,
+           abs(vVol - prevVol) > 0.004 {
+            lastSyncedVirtualVolume = vVol
+            setCombinedSlider(vVol, isEditing: false)
         }
     }
 

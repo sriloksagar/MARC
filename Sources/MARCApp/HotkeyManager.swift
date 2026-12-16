@@ -253,7 +253,7 @@ public final class HotkeyManager {
             if state.magicKeysOnlyForMultiOutput {
                 if let defID = state.engine.coreAudio.defaultOutputDeviceID(),
                    let dev = state.outputDevices.first(where: { $0.id == defID }) {
-                    return !dev.hasVolume
+                    return !dev.hasVolume || dev.uid == SpatialDriverInstaller.driverUID
                 }
             }
             return true
