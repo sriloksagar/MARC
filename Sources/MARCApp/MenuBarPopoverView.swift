@@ -12,6 +12,7 @@ public struct MenuBarPopoverView: View {
     @State private var dragStartCenter: CGPoint = .zero
     @State private var dragTranslation: CGSize = .zero
     @State private var hoveredGridCell: SpatialGridCell?
+    @State private var endpointPageOffset: Int = 0
     @Namespace private var tabMagnetNamespace
     @Namespace private var modeMagnetNamespace
 
@@ -188,12 +189,12 @@ public struct MenuBarPopoverView: View {
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 8)
                         Spacer()
-                    } else if state.endpoints.count > 3 {
-                        ScrollView(.horizontal, showsIndicators: true) {
-                            endpointList(isLocked: isLocked, trackHeight: faderHeight)
-                        }
                     } else {
-                        endpointList(isLocked: isLocked, trackHeight: faderHeight)
+                        let maxOffset = max(0, state.endpoints.count - 3)
+                        let clampedOffset = min(max(endpointPageOffset, 0), maxOffset)
+                        let endIdx = min(clampedOffset + 3, state.endpoints.count)
+                        let visibleEndpoints = Array(state.endpoints[clampedOffset..<endIdx])
+                        endpointList(endpoints: visibleEndpoints, isLocked: isLocked, trackHeight: faderHeight)
                     }
                 }
                 .padding(10)
@@ -206,6 +207,46 @@ public struct MenuBarPopoverView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
                 )
+                .overlay {
+                    let maxOffset = max(0, state.endpoints.count - 3)
+                    let clampedOffset = min(max(endpointPageOffset, 0), maxOffset)
+                    let canScrollLeft = clampedOffset > 0
+                    let canScrollRight = clampedOffset < maxOffset
+
+                    HStack {
+                        volumePageArrowButton(
+                            systemName: "chevron.left",
+                            enabled: canScrollLeft
+                        ) {
+                            guard canScrollLeft else { return }
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                endpointPageOffset = max(0, clampedOffset - 1)
+                            }
+                        }
+
+                        Spacer()
+
+                        volumePageArrowButton(
+                            systemName: "chevron.right",
+                            enabled: canScrollRight
+                        ) {
+                            guard canScrollRight else { return }
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                endpointPageOffset = min(maxOffset, clampedOffset + 1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                }
+                .onChange(of: state.endpoints.count) { _, newCount in
+                    let maxOffset = max(0, newCount - 3)
+                    if endpointPageOffset > maxOffset {
+                        endpointPageOffset = maxOffset
+                    }
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -311,9 +352,38 @@ public struct MenuBarPopoverView: View {
         }
     }
 
-    private func endpointList(isLocked: Bool, trackHeight: CGFloat) -> some View {
+    private func volumePageArrowButton(
+        systemName: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.5))
+                .frame(width: 18, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.primary.opacity(enabled ? 0.08 : 0.03))
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(enabled ? 0.16 : 0.06), lineWidth: 0.6)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 0.95 : 0.35)
+    }
+
+    private func endpointList(endpoints: [AudioEndpoint], isLocked: Bool, trackHeight: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            ForEach(Array(state.endpoints.enumerated()), id: \.element.id) { index, ep in
+            ForEach(Array(endpoints.enumerated()), id: \.element.id) { index, ep in
                 if index > 0 {
                     Divider()
                         .opacity(0.35)
