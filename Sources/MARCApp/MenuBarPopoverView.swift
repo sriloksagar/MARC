@@ -6,7 +6,6 @@ import MARCCore
 public struct MenuBarPopoverView: View {
     @ObservedObject var state: AppState
     @State private var selectedTab: PopoverTab = .volumes
-    @State private var showHiddenDevices = false
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
     @Namespace private var tabMagnetNamespace
@@ -104,7 +103,7 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        let faderHeight = max(134, min(154, state.popoverSize.height - 336))
+        let faderHeight = state.faderHeight
         let boxControlHeight: CGFloat = 26
         let leftBoxWidth = max(128, min(144, round(state.popoverSize.width * 0.305)))
         let isLocked = !state.balanceMode.allowsIndividualControl
@@ -209,11 +208,11 @@ public struct MenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {
-                            showHiddenDevices.toggle()
+                            state.showHiddenDevices.toggle()
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: showHiddenDevices ? "chevron.down" : "chevron.right")
+                            Image(systemName: state.showHiddenDevices ? "chevron.down" : "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text("Excluded Headphones / Hidden (\(state.excludedEndpoints.count))")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -223,7 +222,7 @@ public struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if showHiddenDevices {
+                    if state.showHiddenDevices {
                         ForEach(state.excludedEndpoints) { ex in
                             HStack(spacing: 8) {
                                 Image(systemName: "headphones")

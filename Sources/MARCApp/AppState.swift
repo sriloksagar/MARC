@@ -61,7 +61,15 @@ public final class AppState: ObservableObject {
     @Published public var defaultOutputID: AudioDeviceID = 0
 
     @Published public var balanceMode: BalanceMode = .stereoMix
-    @Published public var popoverSize: CGSize = CGSize(width: 440, height: 488)
+    @Published public var popoverSize: CGSize = CGSize(width: 440, height: 435)
+    @Published public var faderHeight: CGFloat = 152
+    @Published public var showHiddenDevices: Bool = false {
+        didSet {
+            if oldValue != showHiddenDevices {
+                updatePopoverSize(for: lastScreen)
+            }
+        }
+    }
     @Published public var spatialMode: SpatialArrangementMode = .manual
     @Published public var spatialPlacements: [String: SpatialPlacement] = [:]
     @Published public var isAcousticScanning: Bool = false
@@ -71,7 +79,13 @@ public final class AppState: ObservableObject {
     @Published public var magicKeysEnabled: Bool = true
     @Published public var magicKeysOnlyForMultiOutput: Bool = true
     @Published public var accessibilityGranted: Bool = false
-    @Published public var mediaKeyTapActive: Bool = false
+    @Published public var mediaKeyTapActive: Bool = false {
+        didSet {
+            if oldValue != mediaKeyTapActive {
+                updatePopoverSize(for: lastScreen)
+            }
+        }
+    }
     @Published public var launchAtLogin: Bool = false
     @Published public var showHUD: Bool = true
     @Published public var bindings: [ShortcutActionID: KeyCombo] = [:]
@@ -85,6 +99,7 @@ public final class AppState: ObservableObject {
     private var preStandbyVolumes: [String: Double] = [:]
     private var stateEpoch: Int = 0
     private var ddcPostToggleWorkItem: DispatchWorkItem?
+    private weak var lastScreen: NSScreen?
 
     private let defaults = UserDefaults.standard
     private let bindingsKey = "com.srilok.marc.bindings"
@@ -255,6 +270,7 @@ public final class AppState: ObservableObject {
             engine.coreAudio.startObserving(deviceIDs: coreAudioIDs)
             recomputeCombinedDisplay()
         }
+        updatePopoverSize(for: lastScreen)
     }
 
     private func recomputeCombinedDisplay() {
@@ -280,6 +296,10 @@ public final class AppState: ObservableObject {
         if open {
             refreshAll(probeDDC: true)
             checkAccessibility()
+            if magicKeysEnabled && !mediaKeyTapActive && accessibilityGranted {
+                HotkeyManager.shared.updateMediaKeyTap(enabled: true)
+            }
+            updatePopoverSize(for: lastScreen)
             ddcRefreshTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     self?.refreshAll(probeDDC: true)
@@ -540,6 +560,7 @@ public final class AppState: ObservableObject {
         magicKeysEnabled = enabled
         defaults.set(enabled, forKey: magicKeysKey)
         HotkeyManager.shared.updateMediaKeyTap(enabled: enabled)
+        updatePopoverSize(for: lastScreen)
     }
 
     public func setMagicKeysOnlyForMultiOutput(_ onlyMulti: Bool) {
@@ -677,11 +698,36 @@ public final class AppState: ObservableObject {
     }
 
     public func updatePopoverSize(for screen: NSScreen?) {
-        let frame = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let resolvedScreen = screen ?? lastScreen ?? NSScreen.main ?? NSScreen.screens.first
+        if let screen {
+            lastScreen = screen
+        } else if lastScreen == nil {
+            lastScreen = resolvedScreen
+        }
+        let frame = resolvedScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let w = round(min(max(frame.width * 0.25, 390), 468))
-        let h = round(min(max(frame.height * 0.46, 472), 492))
-        let next = CGSize(width: w, height: h)
+        let fader = round(min(max(frame.height * 0.145, 134), 154))
+        if faderHeight != fader {
+            faderHeight = fader
+        }
+
+        // Exact base height fits header (68) + outer padding/spacing (40) + mixer boxes (171 + fader) + 2pt margin
+        var h = 281 + fader
+        if magicKeysEnabled && !mediaKeyTapActive {
+            h += 54
+        }
+        if !isMultiOutputActive && endpoints.count >= 2 {
+            h += 54
+        }
+        if !excludedEndpoints.isEmpty {
+            h += 24
+            if showHiddenDevices {
+                h += CGFloat(excludedEndpoints.count) * 42 + 4
+            }
+        }
+        h = min(h, max(440, frame.height - 80))
+
+        let next = CGSize(width: w, height: round(h))
         if popoverSize != next {
             popoverSize = next
         }
