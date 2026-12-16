@@ -10,20 +10,17 @@ private struct VolumeHUDView: View {
     var body: some View {
         HStack(spacing: 12) {
             Group {
-                if title.hasPrefix("Combined"),
-                   let nsImg = Bundle.main.image(forResource: NSImage.Name(muted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
-                    Image(nsImage: nsImg)
-                        .renderingMode(.template)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
+                if title.hasPrefix("Combined") {
+                    Text("MARC")
+                        .font(.custom("Montserrat-BoldItalic", size: 15))
+                        .fixedSize()
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 24)
                 }
             }
             .foregroundStyle(muted ? .secondary : .primary)
-            .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -50,7 +47,7 @@ private struct VolumeHUDView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(width: 250)
+        .frame(width: 274)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)

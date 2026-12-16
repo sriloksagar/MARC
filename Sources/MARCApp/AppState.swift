@@ -512,18 +512,18 @@ public final class AppState: ObservableObject {
             let next = min(combinedVolume + step, 1.0)
             setCombinedSlider(next, isEditing: false)
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Combined", volume: next, muted: false, icon: "speaker.wave.3.fill")
+                VolumeHUDPanel.shared.show(title: "Combined Volume", volume: next, muted: false, icon: "speaker.wave.3.fill")
             }
         case .combinedDown:
             let next = max(combinedVolume - step, 0.0)
             setCombinedSlider(next, isEditing: false)
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Combined", volume: next, muted: next <= 0.001, icon: "speaker.wave.2.fill")
+                VolumeHUDPanel.shared.show(title: "Combined Volume", volume: next, muted: next <= 0.001, icon: "speaker.wave.2.fill")
             }
         case .combinedMute:
             toggleCombinedMute()
             if showHUDFeedback && showHUD {
-                VolumeHUDPanel.shared.show(title: "Combined", volume: combinedVolume, muted: combinedMuted, icon: combinedMuted ? "speaker.slash.fill" : "speaker.wave.3.fill")
+                VolumeHUDPanel.shared.show(title: "Combined Volume", volume: combinedVolume, muted: combinedMuted, icon: combinedMuted ? "speaker.slash.fill" : "speaker.wave.3.fill")
             }
         case .macUp, .macDown, .macMute:
             guard let ep = endpoints.first(where: { $0.role == .nearFieldCenter && $0.isControllable })
@@ -959,7 +959,7 @@ public final class AppState: ObservableObject {
                         title = "Display"
                         icon = muted ? "speaker.slash.fill" : "display"
                     default:
-                        title = "Combined"
+                        title = "Combined Volume"
                         icon = muted ? "speaker.slash.fill" : "speaker.wave.3.fill"
                     }
                     VolumeHUDPanel.shared.show(title: title, volume: Double(percent) / 100.0, muted: muted, icon: icon)
