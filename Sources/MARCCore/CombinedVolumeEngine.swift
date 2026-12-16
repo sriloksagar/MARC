@@ -428,9 +428,6 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
 
         let active = activeEndpoints(from: endpoints)
         applySpatialBalance(endpoints: active, config: cfg)
-        if cfg.balanceMode != .custom {
-            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
-        }
         return [:]
     }
 
@@ -448,9 +445,6 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
 
         let active = activeEndpoints(from: endpoints)
         applySpatialBalance(endpoints: active, config: cfg)
-        if cfg.balanceMode != .custom {
-            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
-        }
         return [:]
     }
 
@@ -470,9 +464,6 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
 
         let active = activeEndpoints(from: endpoints)
         applySpatialBalance(endpoints: active, config: cfg)
-        if cfg.balanceMode != .custom {
-            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
-        }
         return [:]
     }
 

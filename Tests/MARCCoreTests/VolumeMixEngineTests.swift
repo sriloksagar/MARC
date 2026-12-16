@@ -94,4 +94,24 @@ final class VolumeMixEngineTests: XCTestCase {
         XCTAssertEqual(flat["jbl"]!, 0.60, accuracy: 0.001)
         XCTAssertLessThan(flat["acton"]!, flat["jbl"]!)
     }
+
+    func testDiagonalCornerGridPlacementProducesAngledSoundstageRoutes() {
+        let mac = makeEndpoint(id: "mac", name: "Mac mini Speakers", role: .nearFieldCenter)
+        let benq = makeEndpoint(id: "benq", name: "BenQ MA270U", role: .displayStereo, controlKind: .ddc(maxValue: 50))
+        var cfg = SharedVolumeConfig.default
+        cfg.spatialPlacements["mac"] = SpatialPlacement(direction: .center, gridCol: 1, gridRow: 1)
+        cfg.spatialPlacements["benq"] = SpatialPlacement(direction: .right, gridCol: 2, gridRow: 0) // Top-Right diagonal corner
+
+        let coreAudio = CoreAudioController()
+        let routes = SpatialMatrixCalculator.computeRoutes(endpoints: [mac, benq], config: cfg, coreAudio: coreAudio)
+        let benqRoute = routes.first(where: { $0.endpointID == "benq" })!
+        XCTAssertEqual(benqRoute.rToR, 1.0, accuracy: 0.001)
+        XCTAssertEqual(benqRoute.lToL, 0.30, accuracy: 0.001)
+
+        // Compare against pure side Middle-Right (2,1)
+        cfg.spatialPlacements["benq"] = SpatialPlacement(direction: .right, gridCol: 2, gridRow: 1)
+        let sideRoutes = SpatialMatrixCalculator.computeRoutes(endpoints: [mac, benq], config: cfg, coreAudio: coreAudio)
+        let sideBenq = sideRoutes.first(where: { $0.endpointID == "benq" })!
+        XCTAssertEqual(sideBenq.lToL, 0.22, accuracy: 0.001)
+    }
 }

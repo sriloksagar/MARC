@@ -149,14 +149,12 @@ private struct FlatMixRule: VolumeMixRule {
 private struct StereoMixRule: VolumeMixRule {
     func computeLevels(in context: VolumeMixContext) -> [String: Double] {
         var result: [String: Double] = [:]
-        let centered = context.centeredEndpointIDs
-        let hasCentered = !centered.isEmpty
 
         if context.hasHighWattageSpeakers {
             let trim = context.multiBassCouplingTrim
             for ep in context.endpoints {
                 let prof = context.profile(for: ep)
-                var level: Double
+                let level: Double
                 switch prof.powerTier {
                 case .compactNearField:
                     level = context.hasDesktopExternal ? 0.38 : 0.75
@@ -172,9 +170,6 @@ private struct StereoMixRule: VolumeMixRule {
                     // 60W Marshall Acton II: 30% solo big, ~24% alongside JBL Charge
                     level = 0.30 * trim
                 }
-                if context.isPlacedOnSide(ep) && hasCentered {
-                    level -= 0.05
-                }
                 result[ep.id] = level
             }
             return result
@@ -182,7 +177,7 @@ private struct StereoMixRule: VolumeMixRule {
 
         // Pure desktop setup without high-wattage Bluetooth/room speakers
         for ep in context.endpoints {
-            var level: Double
+            let level: Double
             if context.hasDesktopExternal {
                 switch ep.role {
                 case .externalFullRange: level = 0.75
@@ -197,9 +192,6 @@ private struct StereoMixRule: VolumeMixRule {
                 case .bluetoothSpeaker:  level = 0.50
                 case .externalFullRange: level = 0.75
                 }
-            }
-            if context.isPlacedOnSide(ep) && hasCentered {
-                level -= 0.05
             }
             result[ep.id] = level
         }

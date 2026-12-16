@@ -77,24 +77,30 @@ public enum SpatialMatrixCalculator {
 
         let provisional: [ProvisionalRoute] = active.map { ep in
             let p = placements[ep.id] ?? .default
+            let cell = p.gridCell
+            let isDiagonalCorner = (cell.row != 1)
             let matrix: (Float, Float, Float, Float)
 
             switch p.direction {
             case .left:
                 if hasRight {
-                    // Dedicated Left monitor/speaker in dual-side or L+C+R layout
-                    matrix = (1.0, 0.0, 1.0, 0.0)
+                    // Dedicated Left (or angled Top-Left / Bottom-Left corner) in dual-side layout
+                    let cross: Float = isDiagonalCorner ? 0.14 : 0.0
+                    matrix = (1.0, cross, 1.0, cross)
                 } else {
-                    // Single Left speaker + Center speaker: feed strong Left + subtle Right fill
-                    matrix = (1.0, 0.22, 1.0, 0.22)
+                    // Single Left / Diagonal-Left speaker + Center speaker
+                    let fill: Float = isDiagonalCorner ? 0.30 : 0.22
+                    matrix = (1.0, fill, 1.0, fill)
                 }
             case .right:
                 if hasLeft {
-                    // Dedicated Right monitor/speaker in dual-side or L+C+R layout
-                    matrix = (0.0, 1.0, 0.0, 1.0)
+                    // Dedicated Right (or angled Top-Right / Bottom-Right corner) in dual-side layout
+                    let cross: Float = isDiagonalCorner ? 0.14 : 0.0
+                    matrix = (cross, 1.0, cross, 1.0)
                 } else {
-                    // Single Right speaker + Center speaker: feed strong Right + subtle Left fill
-                    matrix = (0.22, 1.0, 0.22, 1.0)
+                    // Single Right / Diagonal-Right speaker + Center speaker
+                    let fill: Float = isDiagonalCorner ? 0.30 : 0.22
+                    matrix = (fill, 1.0, fill, 1.0)
                 }
             case .center, .up, .down:
                 if hasLeft && hasRight {
@@ -438,7 +444,6 @@ public final class SpatialDSPRouter: @unchecked Sendable {
     private var idleTimer: DispatchSourceTimer?
     private var wakeListenerBlock: AudioObjectPropertyListenerBlock?
     private var wakeListenerDeviceID: AudioDeviceID = 0
-    private var standbyEnteredMachTime: UInt64 = 0
     private let listenerQueue = DispatchQueue(label: "com.srilok.marc.dsp.listener", qos: .userInteractive)
     private let wakeQueue = DispatchQueue(label: "com.srilok.marc.dsp.standby", qos: .userInteractive)
     private static let idleTimeoutSeconds: Double = 1.8
@@ -513,12 +518,15 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         let startedOrStandby: Bool
         if canAutoStandby && !isDriverPlaybackActive(deviceID: virtualDeviceID) {
             lock.lock()
-            standbyEnteredMachTime = mach_absolute_time()
             activeRoutes = routes
             isRunning = false
             isStandby = true
             lock.unlock()
             installWakeListenersAndTimer(virtualDeviceID: virtualDeviceID)
+            // Catch players migrating onto MARC Spatial Audio right after a device switch
+            wakeQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.handleDriverWakeNotification()
+            }
             startedOrStandby = true
         } else {
             let started = startAudioUnits(virtualDeviceID: virtualDeviceID, routes: routes)
@@ -702,13 +710,9 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         }
 
         // Stop AUHAL input/output units during silence so macOS mic indicator turns OFF
-        lock.lock()
-        standbyEnteredMachTime = mach_absolute_time()
-        lock.unlock()
         tearDownAudioUnits()
         lock.lock()
         if configuredVirtualID != 0 {
-            standbyEnteredMachTime = mach_absolute_time()
             isStandby = true
         }
         let callback = onRunningStateChanged
@@ -723,19 +727,9 @@ public final class SpatialDSPRouter: @unchecked Sendable {
         let canWake = isStandby && configuredVirtualID != 0 && !configuredRoutes.isEmpty
         let devID = configuredVirtualID
         let routes = configuredRoutes
-        let enteredTicks = standbyEnteredMachTime
         lock.unlock()
 
-        guard canWake else {
-            opLock.unlock()
-            return
-        }
-
-        // Ignore StopIO echoes right as we entered standby, and never wake unless real playback is active
-        let nowTicks = mach_absolute_time()
-        let deltaTicks = nowTicks >= enteredTicks ? (nowTicks - enteredTicks) : 0
-        let elapsedSinceStandby = Double(deltaTicks) * Double(Self.timebaseNumerDenom.0) / Double(Self.timebaseNumerDenom.1) / 1_000_000_000.0
-        guard elapsedSinceStandby >= 0.25, isDriverPlaybackActive(deviceID: devID) else {
+        guard canWake, isDriverPlaybackActive(deviceID: devID) else {
             opLock.unlock()
             return
         }

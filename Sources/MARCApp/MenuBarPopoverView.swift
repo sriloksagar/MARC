@@ -9,6 +9,7 @@ public struct MenuBarPopoverView: View {
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
     @State private var draggedEndpointID: String?
+    @State private var dragStartCenter: CGPoint = .zero
     @State private var dragTranslation: CGSize = .zero
     @State private var hoveredGridCell: SpatialGridCell?
     @Namespace private var tabMagnetNamespace
@@ -491,11 +492,20 @@ public struct MenuBarPopoverView: View {
                     spatialMicStatusBadge
                 }
                 .padding(.horizontal, 2)
-                .frame(minHeight: 24)
+                .frame(height: 28)
 
-                // Movable macOS Displays-style 3x3 Spatial Tile Grid
+                // Movable macOS Displays-style 3x3 Spatial Tile Grid (locked during Automatic)
                 spatialTileGrid
+                    .allowsHitTesting(state.spatialMode == .manual)
+                    .opacity(state.spatialMode == .manual ? 1.0 : 0.78)
                     .padding(.top, 2)
+                    .onChange(of: state.spatialMode) { _, newMode in
+                        if newMode == .automatic {
+                            draggedEndpointID = nil
+                            dragTranslation = .zero
+                            hoveredGridCell = nil
+                        }
+                    }
             }
             .padding(10)
             .frame(maxWidth: .infinity)
@@ -516,9 +526,9 @@ public struct MenuBarPopoverView: View {
         }
         if state.spatialMode == .automatic {
             if !state.acousticStatusMessage.isEmpty {
-                return state.acousticStatusMessage
+                return "\(state.acousticStatusMessage) (Switch to Manual to drag)"
             }
-            return "Tap Automatic to scan speakers (\(state.availableMicLabel))"
+            return "Automatic layout locked — switch to Manual to rearrange"
         }
         return "Drag any speaker tile across the 3×3 grid to arrange"
     }
@@ -655,6 +665,7 @@ public struct MenuBarPopoverView: View {
                         let baseY = CGFloat(cell.row) * (cellH + rowGap) + cellH / 2
                         let isDraggingThis = (draggedEndpointID == ep.id)
                         let roleAccent = accentColor(for: ep.role)
+                        let isInteractive = (state.spatialMode == .manual)
 
                         VStack(spacing: 3) {
                             Image(systemName: ep.role.defaultSymbol)
@@ -681,7 +692,7 @@ public struct MenuBarPopoverView: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .strokeBorder(
-                                    roleAccent.opacity(isDraggingThis ? 0.95 : 0.58),
+                                    roleAccent.opacity(isDraggingThis ? 0.95 : (isInteractive ? 0.58 : 0.35)),
                                     lineWidth: isDraggingThis ? 1.4 : 0.9
                                 )
                         )
@@ -690,33 +701,28 @@ public struct MenuBarPopoverView: View {
                             radius: isDraggingThis ? 7 : 2,
                             y: isDraggingThis ? 3 : 1
                         )
-                        .scaleEffect(isDraggingThis ? 1.06 : 1.0)
+                        .scaleEffect(isDraggingThis ? 1.05 : 1.0)
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .position(
-                            x: baseX + (isDraggingThis ? dragTranslation.width : 0),
-                            y: baseY + (isDraggingThis ? dragTranslation.height : 0)
+                            x: isDraggingThis ? (dragStartCenter.x + dragTranslation.width) : baseX,
+                            y: isDraggingThis ? (dragStartCenter.y + dragTranslation.height) : baseY
                         )
                         .zIndex(isDraggingThis ? 50 : 1)
-                        .onTapGesture {
-                            if state.spatialMode != .manual {
-                                state.setSpatialMode(.manual)
-                            }
-                        }
                         .gesture(
                             DragGesture(minimumDistance: 2, coordinateSpace: .named("spatialGrid3x3"))
                                 .onChanged { value in
+                                    guard state.spatialMode == .manual else { return }
                                     if draggedEndpointID != ep.id {
                                         draggedEndpointID = ep.id
-                                        if state.spatialMode != .manual {
-                                            state.setSpatialMode(.manual)
-                                        }
+                                        dragStartCenter = CGPoint(x: baseX, y: baseY)
                                     }
                                     dragTranslation = value.translation
-                                    let targetPt = CGPoint(
-                                        x: baseX + value.translation.width,
-                                        y: baseY + value.translation.height
+                                    let clampedPt = CGPoint(
+                                        x: min(max(dragStartCenter.x + value.translation.width, 0), geo.size.width),
+                                        y: min(max(dragStartCenter.y + value.translation.height, 0), totalH)
                                     )
                                     hoveredGridCell = nearestGridCell(
-                                        to: targetPt,
+                                        to: clampedPt,
                                         cellW: cellW,
                                         cellH: cellH,
                                         colGap: colGap,
@@ -724,12 +730,19 @@ public struct MenuBarPopoverView: View {
                                     )
                                 }
                                 .onEnded { value in
-                                    let targetPt = CGPoint(
-                                        x: baseX + value.translation.width,
-                                        y: baseY + value.translation.height
+                                    guard state.spatialMode == .manual else {
+                                        draggedEndpointID = nil
+                                        dragTranslation = .zero
+                                        hoveredGridCell = nil
+                                        return
+                                    }
+                                    let origin = (draggedEndpointID == ep.id) ? dragStartCenter : CGPoint(x: baseX, y: baseY)
+                                    let clampedPt = CGPoint(
+                                        x: min(max(origin.x + value.translation.width, 0), geo.size.width),
+                                        y: min(max(origin.y + value.translation.height, 0), totalH)
                                     )
                                     let targetCell = nearestGridCell(
-                                        to: targetPt,
+                                        to: clampedPt,
                                         cellW: cellW,
                                         cellH: cellH,
                                         colGap: colGap,
@@ -737,17 +750,17 @@ public struct MenuBarPopoverView: View {
                                     )
                                     let occupantID = layout.first(where: { $0.value == targetCell && $0.key != ep.id })?.key
                                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
                                         draggedEndpointID = nil
                                         dragTranslation = .zero
                                         hoveredGridCell = nil
-                                        state.setSpatialGridPosition(
-                                            endpointID: ep.id,
-                                            col: targetCell.col,
-                                            row: targetCell.row,
-                                            swapWithEndpointID: occupantID
-                                        )
                                     }
+                                    state.setSpatialGridPosition(
+                                        endpointID: ep.id,
+                                        col: targetCell.col,
+                                        row: targetCell.row,
+                                        swapWithEndpointID: occupantID
+                                    )
                                 }
                         )
                     }
