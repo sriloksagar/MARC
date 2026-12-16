@@ -98,8 +98,15 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         let isOnHeadphones = disc.excludedEndpoints.contains(where: { $0.coreAudioID == defaultID })
 
         let allDevices = coreAudio.allOutputDevices()
-        // If bundled MARCAudio.driver is installed and Spatial DSP is enabled, prefer routing via MARC Spatial Audio
-        if cfg.spatialDSPEnabled,
+        let needsDSP = cfg.spatialDSPEnabled && SpatialMatrixCalculator.requiresDSP(
+            endpoints: permitted,
+            config: cfg,
+            coreAudio: coreAudio
+        )
+
+        // Only route through MARCAudio.driver (which exposes a loopback input stream)
+        // when real-time L/R pan matrix, delay compensation, or software gain is actually needed.
+        if needsDSP,
            let virtualDev = allDevices.first(where: { $0.uid == SpatialDriverInstaller.driverUID }) {
             if (forceSwitch || (switchToIt && !isOnHeadphones)) && defaultID != virtualDev.id {
                 coreAudio.setDefaultOutputDevice(virtualDev.id)
@@ -109,6 +116,8 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
                 return virtualDev.id
             }
         }
+
+        spatialDSP.stop()
 
         // If user already created their own Audio MIDI Setup Multi-Output, keep it and don't duplicate
         if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
@@ -490,6 +499,16 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
             return
         }
 
+        // Automatically switch between MARC Spatial Audio and direct Multi-Output when DSP necessity changes
+        let allDevices = coreAudio.allOutputDevices()
+        let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
+        let isManagedOutput = allDevices.first(where: { $0.id == defaultID }).map {
+            $0.uid == SpatialDriverInstaller.driverUID || $0.isAggregate
+        } ?? false
+        if isManagedOutput && active.count >= 2 {
+            _ = ensureMultiOutputDevice(switchToIt: true, forceSwitch: false)
+        }
+
         if syncSpatialDSPRouter(endpoints: active, config: config) {
             // Virtual DSP handles L/R panning & delay compensation cleanly; keep CoreAudio device balance centered
             for ep in active where ep.controlKind == .coreAudio {
@@ -521,11 +540,37 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         }
     }
 
+    private func fallbackFromVirtualDeviceIfNeeded(virtualID: AudioDeviceID, endpoints: [AudioEndpoint]) {
+        guard coreAudio.defaultOutputDeviceID() == virtualID else { return }
+        let permitted = endpoints.filter { $0.isIncluded && $0.coreAudioID != 0 }
+        let allDevices = coreAudio.allOutputDevices()
+        if permitted.count >= 2 {
+            if let userMulti = allDevices.first(where: { $0.isAggregate && $0.uid != CoreAudioController.marcMultiOutputUID }) {
+                coreAudio.setDefaultOutputDevice(userMulti.id)
+                return
+            }
+            let subUIDs = permitted.map { $0.id }
+            let primaryUID = permitted.first(where: { $0.role == .nearFieldCenter })?.id ?? permitted[0].id
+            if let marcMultiID = coreAudio.createOrUpdateMARCMultiOutput(subdeviceUIDs: subUIDs, primaryUID: primaryUID) {
+                coreAudio.setDefaultOutputDevice(marcMultiID)
+                return
+            }
+        }
+        if let first = permitted.first {
+            coreAudio.setDefaultOutputDevice(first.coreAudioID)
+        }
+    }
+
     @discardableResult
     public func syncSpatialDSPRouter(endpoints: [AudioEndpoint], config: SharedVolumeConfig) -> Bool {
+        let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: coreAudio)
         guard config.spatialDSPEnabled,
-              let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: coreAudio) else {
+              SpatialMatrixCalculator.requiresDSP(endpoints: endpoints, config: config, coreAudio: coreAudio),
+              let virtualID else {
             spatialDSP.stop()
+            if let virtualID {
+                fallbackFromVirtualDeviceIfNeeded(virtualID: virtualID, endpoints: endpoints)
+            }
             return false
         }
         let defaultID = coreAudio.defaultOutputDeviceID() ?? 0
@@ -540,6 +585,7 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
         )
         guard !routes.isEmpty else {
             spatialDSP.stop()
+            fallbackFromVirtualDeviceIfNeeded(virtualID: virtualID, endpoints: endpoints)
             return false
         }
         return spatialDSP.configureAndStart(virtualDeviceID: virtualID, routes: routes)

@@ -5,6 +5,7 @@
 
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -55,6 +56,42 @@ static UInt32                   gMuted = 0;
 
 // Interleaved 2-channel Float32 ring buffer shared between WriteMix and ReadInput
 static Float32                  gRingBuffer[kRingFrames * kNumChannels];
+
+// Lock-free wake signaling from real-time IO to PropertiesChanged worker
+static dispatch_semaphore_t     gWakeSem = NULL;
+static pthread_t                gWakeThread;
+static atomic_bool              gWakeThreadStarted = false;
+static atomic_bool              gWakeRunningChanged = false;
+static atomic_bool              gWakePlaybackReady = false;
+static atomic_uint              gUnreadWriteCount = 0;
+static atomic_bool              gWakeSentForBurst = false;
+
+static void* MARCAudio_WakeLoop(void* arg) {
+    (void)arg;
+    for (;;) {
+        dispatch_semaphore_wait(gWakeSem, DISPATCH_TIME_FOREVER);
+        AudioServerPlugInHostRef host = gPlugInHost;
+        if (!host) continue;
+
+        if (atomic_exchange_explicit(&gWakeRunningChanged, false, memory_order_acq_rel)) {
+            AudioObjectPropertyAddress addr = {
+                kAudioDevicePropertyDeviceIsRunning,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain
+            };
+            host->PropertiesChanged(host, kObjectID_Device, 1, &addr);
+        }
+        if (atomic_exchange_explicit(&gWakePlaybackReady, false, memory_order_acq_rel)) {
+            AudioObjectPropertyAddress addr = {
+                kAudioDevicePropertyDeviceIsRunning,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain
+            };
+            host->PropertiesChanged(host, kObjectID_Device, 1, &addr);
+        }
+    }
+    return NULL;
+}
 
 // MARK: - Helpers
 
@@ -182,6 +219,16 @@ static OSStatus MARCAudio_Initialize(AudioServerPlugInDriverRef inDriver, AudioS
     gPlugInHost = inHost;
     RecalculateClockTicks();
     memset(gRingBuffer, 0, sizeof(gRingBuffer));
+    if (!atomic_exchange_explicit(&gWakeThreadStarted, true, memory_order_acq_rel)) {
+        gWakeSem = dispatch_semaphore_create(0);
+        if (gWakeSem) {
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+            pthread_create(&gWakeThread, &attr, MARCAudio_WakeLoop, NULL);
+            pthread_attr_destroy(&attr);
+        }
+    }
     return noErr;
 }
 
@@ -629,7 +676,7 @@ static OSStatus MARCAudio_GetPropertyData(AudioServerPlugInDriverRef inDriver, A
                     return noErr;
                 case kAudioDevicePropertyDeviceCanBeDefaultDevice:
                 case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-                    *(UInt32*)outData = 1;
+                    *(UInt32*)outData = (inAddress->mScope == kAudioObjectPropertyScopeInput) ? 0 : 1;
                     *outDataSize = sizeof(UInt32);
                     return noErr;
                 case kAudioDevicePropertyLatency:
@@ -971,7 +1018,8 @@ static OSStatus MARCAudio_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
     if (inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
 
     pthread_mutex_lock(&gStateMutex);
-    if (gIOClientCount == 0) {
+    Boolean startedFromZero = (gIOClientCount == 0);
+    if (startedFromZero) {
         RecalculateClockTicks();
         gAnchorHostTime = mach_absolute_time();
         gNumberTimeStamps = 0;
@@ -980,6 +1028,10 @@ static OSStatus MARCAudio_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
     }
     gIOClientCount++;
     pthread_mutex_unlock(&gStateMutex);
+    if (startedFromZero && gWakeSem) {
+        atomic_store_explicit(&gWakeRunningChanged, true, memory_order_release);
+        dispatch_semaphore_signal(gWakeSem);
+    }
     return noErr;
 }
 
@@ -991,12 +1043,17 @@ static OSStatus MARCAudio_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjec
     if (gIOClientCount > 0) {
         gIOClientCount--;
     }
-    if (gIOClientCount == 0) {
+    Boolean stoppedToZero = (gIOClientCount == 0);
+    if (stoppedToZero) {
         gNumberTimeStamps = 0;
         gAnchorHostTime = 0;
         memset(gRingBuffer, 0, sizeof(gRingBuffer));
     }
     pthread_mutex_unlock(&gStateMutex);
+    if (stoppedToZero && gWakeSem) {
+        atomic_store_explicit(&gWakeRunningChanged, true, memory_order_release);
+        dispatch_semaphore_signal(gWakeSem);
+    }
     return noErr;
 }
 
@@ -1047,14 +1104,29 @@ static OSStatus MARCAudio_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
     if (inOperationID == kAudioServerPlugInIOOperationWriteMix && inStreamObjectID == kObjectID_Stream_Output) {
         int64_t startSample = (int64_t)llround(inIOCycleInfo->mOutputTime.mSampleTime);
         Float32 gain = gMuted ? 0.0f : 1.0f;
+        Boolean hasSignal = false;
         for (UInt32 f = 0; f < inIOBufferFrameSize; f++) {
             UInt32 idx = ((UInt32)(startSample + f) & kRingMask) * kNumChannels;
-            gRingBuffer[idx]     = samples[f * kNumChannels] * gain;
-            gRingBuffer[idx + 1] = samples[f * kNumChannels + 1] * gain;
+            Float32 l = samples[f * kNumChannels] * gain;
+            Float32 r = samples[f * kNumChannels + 1] * gain;
+            gRingBuffer[idx]     = l;
+            gRingBuffer[idx + 1] = r;
+            if (fabsf(l) > 1e-6f || fabsf(r) > 1e-6f) {
+                hasSignal = true;
+            }
         }
         atomic_fetch_add(&gOutputClients, 1);
         atomic_store_explicit(&gLastWrittenEndSample, startSample + (int64_t)inIOBufferFrameSize, memory_order_release);
+        if (hasSignal && gWakeSem) {
+            UInt32 unread = atomic_fetch_add_explicit(&gUnreadWriteCount, 1, memory_order_relaxed) + 1;
+            if (unread >= 2 && !atomic_exchange_explicit(&gWakeSentForBurst, true, memory_order_acq_rel)) {
+                atomic_store_explicit(&gWakePlaybackReady, true, memory_order_release);
+                dispatch_semaphore_signal(gWakeSem);
+            }
+        }
     } else if (inOperationID == kAudioServerPlugInIOOperationReadInput && inStreamObjectID == kObjectID_Stream_Input) {
+        atomic_store_explicit(&gUnreadWriteCount, 0, memory_order_relaxed);
+        atomic_store_explicit(&gWakeSentForBurst, false, memory_order_relaxed);
         int64_t readEnd = (int64_t)llround(inIOCycleInfo->mInputTime.mSampleTime) + (int64_t)inIOBufferFrameSize;
         int64_t lastWrite = atomic_load_explicit(&gLastWrittenEndSample, memory_order_acquire);
         // Read 1 safety buffer behind WriteMix; output silence if no app has written recently

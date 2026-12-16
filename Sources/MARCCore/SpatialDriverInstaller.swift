@@ -17,6 +17,30 @@ public enum SpatialDriverInstaller {
         FileManager.default.fileExists(atPath: installedDriverPath)
     }
 
+    public static var installedDriverVersion: Int {
+        bundleVersion(at: URL(fileURLWithPath: installedDriverPath))
+    }
+
+    public static var bundledDriverVersion: Int {
+        guard let url = bundledDriverURL() else { return 0 }
+        return bundleVersion(at: url)
+    }
+
+    public static var isDriverUpdateAvailable: Bool {
+        isInstalledOnDisk && bundledDriverVersion > installedDriverVersion
+    }
+
+    private static func bundleVersion(at bundleURL: URL) -> Int {
+        let plistURL = bundleURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let verStr = dict["CFBundleVersion"] as? String,
+              let ver = Int(verStr) else {
+            return isInstalledOnDisk && bundleURL.path == installedDriverPath ? 1 : 0
+        }
+        return ver
+    }
+
     public static func virtualDeviceID(coreAudio: CoreAudioController) -> AudioDeviceID? {
         coreAudio.allOutputDevices().first(where: { $0.uid == driverUID })?.id
     }

@@ -561,6 +561,14 @@ public struct MenuBarPopoverView: View {
                 Spacer()
 
                 if state.spatialDriverInstalled {
+                    if state.spatialDriverUpdateAvailable {
+                        Button(state.isInstallingDriver ? "Updating…" : "Update Driver") {
+                            state.installSpatialDriver()
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(state.isInstallingDriver)
+                    }
                     Toggle("", isOn: Binding(
                         get: { state.spatialDSPEnabled },
                         set: { state.setSpatialDSPEnabled($0) }
@@ -589,8 +597,17 @@ public struct MenuBarPopoverView: View {
                 ? "Install MARCAudio.driver for L/R split & BT delay sync"
                 : state.driverStatusMessage
         }
+        if state.spatialDriverUpdateAvailable {
+            return "Driver update ready (turns off mic indicator when idle)"
+        }
         if !state.spatialDSPEnabled {
             return "Direct Multi-Output (DSP bypassed)"
+        }
+        if !state.spatialDSPNeedsRouting {
+            return "Direct Multi-Output (no DSP needed • mic off)"
+        }
+        if state.spatialDSPStandby {
+            return "Standby (idle • mic indicator off)"
         }
         if state.spatialDSPActive {
             let hasBT = state.endpoints.contains(where: { $0.role == .bluetoothSpeaker })

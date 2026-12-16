@@ -76,8 +76,11 @@ public final class AppState: ObservableObject {
     @Published public var acousticStatusMessage: String = ""
     @Published public var availableMicLabel: String = "Checking microphone…"
     @Published public var spatialDriverInstalled: Bool = false
+    @Published public var spatialDriverUpdateAvailable: Bool = false
     @Published public var spatialDSPEnabled: Bool = true
     @Published public var spatialDSPActive: Bool = false
+    @Published public var spatialDSPStandby: Bool = false
+    @Published public var spatialDSPNeedsRouting: Bool = false
     @Published public var isInstallingDriver: Bool = false
     @Published public var driverStatusMessage: String = ""
 
@@ -639,8 +642,16 @@ public final class AppState: ObservableObject {
     public func refreshSpatialDriverStatus() {
         let hasDevice = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) != nil
         spatialDriverInstalled = hasDevice || SpatialDriverInstaller.isInstalledOnDisk
-        spatialDSPEnabled = VolumeStateStore.load().spatialDSPEnabled
+        spatialDriverUpdateAvailable = SpatialDriverInstaller.isDriverUpdateAvailable
+        let cfg = VolumeStateStore.load()
+        spatialDSPEnabled = cfg.spatialDSPEnabled
         spatialDSPActive = engine.spatialDSP.isRunning
+        spatialDSPStandby = engine.spatialDSP.isStandby
+        spatialDSPNeedsRouting = SpatialMatrixCalculator.requiresDSP(
+            endpoints: endpoints,
+            config: cfg,
+            coreAudio: engine.coreAudio
+        )
     }
 
     public func setSpatialDSPEnabled(_ enabled: Bool) {
@@ -650,10 +661,8 @@ public final class AppState: ObservableObject {
         spatialDSPEnabled = enabled
 
         if enabled {
-            if let virtualID = SpatialDriverInstaller.virtualDeviceID(coreAudio: engine.coreAudio) {
-                engine.coreAudio.setDefaultOutputDevice(virtualID)
-                _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: cfg)
-            }
+            _ = engine.ensureMultiOutputDevice(switchToIt: true, forceSwitch: true)
+            _ = engine.syncSpatialDSPRouter(endpoints: endpoints, config: cfg)
         } else {
             engine.spatialDSP.stop()
             let permitted = endpoints.filter { $0.isIncluded }
@@ -872,6 +881,11 @@ public final class AppState: ObservableObject {
                 guard let self else { return }
                 self.consumeVirtualDeviceExternalChangeIfAny()
                 self.refreshAll(probeDDC: false)
+            }
+        }
+        engine.spatialDSP.onRunningStateChanged = { [weak self] in
+            Task { @MainActor in
+                self?.refreshSpatialDriverStatus()
             }
         }
     }

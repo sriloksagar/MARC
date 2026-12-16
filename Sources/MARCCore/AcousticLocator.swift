@@ -1,11 +1,32 @@
 import Foundation
 import AVFoundation
 import Accelerate
+import AudioToolbox
 import CoreAudio
 
 public final class AcousticLocator: @unchecked Sendable {
     private let coreAudio: CoreAudioController
     private let ddcManager: DDCDisplayManager
+
+    private struct ToneSpec {
+        let label: String
+        let startHz: Double
+        let endHz: Double
+        let durationSec: Double
+        let amplitude: Float
+    }
+
+    private struct ProbeMeasurement {
+        let rmsDB: Double
+        let peakDB: Double
+        let ildDB: Double?
+    }
+
+    private static let testTones: [ToneSpec] = [
+        ToneSpec(label: "low-mid sweep", startHz: 220.0, endHz: 650.0, durationSec: 0.32, amplitude: 0.30),
+        ToneSpec(label: "reference chirp", startHz: 700.0, endHz: 3600.0, durationSec: 0.42, amplitude: 0.28),
+        ToneSpec(label: "high spatial probe", startHz: 3200.0, endHz: 6800.0, durationSec: 0.32, amplitude: 0.24)
+    ]
 
     public init(coreAudio: CoreAudioController, ddcManager: DDCDisplayManager) {
         self.coreAudio = coreAudio
@@ -28,7 +49,7 @@ public final class AcousticLocator: @unchecked Sendable {
             )
         }
 
-        // 1. Check microphone availability & permission
+        // 1. Check physical microphone availability & TCC permission ONLY for this setup scan
         guard let inputInfo = coreAudio.defaultInputDeviceInfo() else {
             return AcousticScanReport(
                 success: false,
@@ -61,7 +82,7 @@ public final class AcousticLocator: @unchecked Sendable {
             )
         }
 
-        // Snapshot original hardware volumes & mutes so we restore them cleanly
+        // Snapshot original hardware volumes & mutes so we always restore them
         let savedStates: [(AudioEndpoint, Double, Bool)] = controllable.map { ($0, $0.volume, $0.isMuted) }
         defer {
             for (ep, vol, muted) in savedStates {
@@ -69,34 +90,98 @@ public final class AcousticLocator: @unchecked Sendable {
             }
         }
 
-        var rawMeasurements: [(endpoint: AudioEndpoint, rmsDB: Double, peakDB: Double, ildDB: Double?)] = []
+        // Open capture engine strictly inside this scan and tear it down unconditionally in defer
+        let captureEngine = AVAudioEngine()
+        let inputNode = captureEngine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        let collector = SampleCollector()
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
+            collector.append(buffer)
+        }
+
+        defer {
+            inputNode.removeTap(onBus: 0)
+            captureEngine.stop()
+            captureEngine.reset()
+        }
+
+        do {
+            try captureEngine.start()
+        } catch {
+            return AcousticScanReport(
+                success: false,
+                inputDeviceName: inputInfo.name,
+                inputChannels: inputInfo.channels,
+                results: [],
+                message: "Could not start microphone capture (\(error.localizedDescription))."
+            )
+        }
+
+        // Stage 0: Ambient noise floor baseline (0.28s silence)
+        progress("Measuring room ambient noise…")
+        collector.clear()
+        try? await Task.sleep(nanoseconds: 280_000_000)
+        let ambient = analyzeCaptured(collector: collector, inputChannels: inputInfo.channels)
+        let noiseFloorDB = ambient.rmsDB
+
+        var rawMeasurements: [(endpoint: AudioEndpoint, rmsDB: Double, peakDB: Double, ildDB: Double?, snrDB: Double)] = []
 
         for (index, target) in controllable.enumerated() {
-            progress("Playing test tone on \(target.name) (\(index + 1)/\(controllable.count))…")
-
-            // Isolate this speaker by muting all others and setting target to calibration level 0.55
+            // Mute all other speakers and set target to calibration level 0.58
             for other in controllable where other.id != target.id {
                 setEndpoint(other, volume: other.volume, muted: true)
             }
-            setEndpoint(target, volume: 0.55, muted: false)
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            setEndpoint(target, volume: 0.58, muted: false)
+            try? await Task.sleep(nanoseconds: 140_000_000)
 
-            let measurement = await captureChirpResponse(inputChannels: inputInfo.channels)
-            rawMeasurements.append((target, measurement.rmsDB, measurement.peakDB, measurement.ildDB))
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            var toneMeasurements: [ProbeMeasurement] = []
+            for (toneIdx, tone) in Self.testTones.enumerated() {
+                progress("\(target.name) (\(index + 1)/\(controllable.count)): \(tone.label) (\(toneIdx + 1)/\(Self.testTones.count))…")
+                collector.clear()
+                await playToneOnDevice(deviceID: target.coreAudioID, tone: tone)
+                // Brief tail window so direct arrival + early desk reflections finish
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                let meas = analyzeCaptured(collector: collector, inputChannels: inputInfo.channels)
+                toneMeasurements.append(meas)
+                try? await Task.sleep(nanoseconds: 70_000_000)
+            }
+
+            // Composite weighted multi-band loudness: 20% low-mid, 50% wideband chirp, 30% high spatial probe
+            let lowMid = toneMeasurements[0]
+            let midSweep = toneMeasurements[1]
+            let highProbe = toneMeasurements[2]
+            let compositeRMSDB = 0.20 * lowMid.rmsDB + 0.50 * midSweep.rmsDB + 0.30 * highProbe.rmsDB
+            let compositePeakDB = max(lowMid.peakDB, max(midSweep.peakDB, highProbe.peakDB))
+
+            var weightedILD: Double?
+            if inputInfo.channels >= 2, let mILD = midSweep.ildDB, let hILD = highProbe.ildDB {
+                weightedILD = 0.40 * mILD + 0.60 * hILD
+            } else {
+                weightedILD = midSweep.ildDB ?? highProbe.ildDB
+            }
+
+            let snrDB = compositeRMSDB - noiseFloorDB
+            rawMeasurements.append((target, compositeRMSDB, compositePeakDB, weightedILD, snrDB))
         }
 
-        // Compute relative distances using median RMS dBFS
+        // Compute relative distances using median composite RMS dBFS
         let sortedRMS = rawMeasurements.map { $0.rmsDB }.sorted()
         let medianRMS = sortedRMS[sortedRMS.count / 2]
 
         var results: [AcousticProbeResult] = []
+        var lowSNRNames: [String] = []
+
         for m in rawMeasurements {
+            if m.snrDB < 6.0 {
+                lowSNRNames.append(m.endpoint.name)
+            }
+
             let delta = m.rmsDB - medianRMS
             let dist: SpatialDistance
-            if delta >= 3.5 {
+            if delta >= 3.0 {
                 dist = .close
-            } else if delta <= -3.5 {
+            } else if delta <= -3.0 {
                 dist = .far
             } else {
                 dist = .normal
@@ -105,15 +190,15 @@ public final class AcousticLocator: @unchecked Sendable {
             let prevDir = existingPlacements[m.endpoint.id]?.direction ?? .center
             let dir: SpatialDirection
             if inputInfo.channels >= 2, let ild = m.ildDB {
-                if ild <= -2.0 {
+                if ild <= -1.8 {
                     dir = .left
-                } else if ild >= 2.0 {
+                } else if ild >= 1.8 {
                     dir = .right
                 } else {
                     dir = .center
                 }
             } else {
-                // Mono microphone cannot resolve Left vs Right physically
+                // Mono microphone cannot physically resolve Left vs Right
                 dir = prevDir
             }
 
@@ -129,9 +214,16 @@ public final class AcousticLocator: @unchecked Sendable {
         }
 
         let micDesc = "\(inputInfo.name) (\(inputInfo.channels)ch)"
-        let note = inputInfo.channels >= 2
-            ? "Scanned \(results.count) speakers via \(micDesc) (distance + L/R)."
-            : "Scanned \(results.count) speakers via mono \(micDesc) (distance detected; set Left/Right manually if off-center)."
+        let baseSummary: String
+        if inputInfo.channels >= 2 {
+            baseSummary = "Tested \(results.count) speakers (3 sounds each) via \(micDesc) • Mic off."
+        } else {
+            baseSummary = "Tested \(results.count) speakers (3 sounds each) via mono \(micDesc) • Mic off."
+        }
+
+        let note = lowSNRNames.isEmpty
+            ? baseSummary
+            : "\(baseSummary) Faint pickup on: \(lowSNRNames.joined(separator: ", "))."
 
         return AcousticScanReport(
             success: true,
@@ -142,12 +234,19 @@ public final class AcousticLocator: @unchecked Sendable {
         )
     }
 
-    // MARK: - Playback + Mic Capture
+    // MARK: - Playback + Mic Analysis
 
     private final class SampleCollector: @unchecked Sendable {
         private let lock = NSLock()
         private var ch0: [Float] = []
         private var ch1: [Float] = []
+
+        func clear() {
+            lock.withLock {
+                ch0.removeAll(keepingCapacity: true)
+                ch1.removeAll(keepingCapacity: true)
+            }
+        }
 
         func append(_ buffer: AVAudioPCMBuffer) {
             guard let data = buffer.floatChannelData else { return }
@@ -161,47 +260,75 @@ public final class AcousticLocator: @unchecked Sendable {
         }
 
         func drain() -> ([Float], [Float]) {
-            lock.withLock { (ch0, ch1) }
+            lock.withLock {
+                let copy0 = ch0
+                let copy1 = ch1
+                ch0.removeAll(keepingCapacity: true)
+                ch1.removeAll(keepingCapacity: true)
+                return (copy0, copy1)
+            }
         }
     }
 
-    private func captureChirpResponse(inputChannels: Int) async -> (rmsDB: Double, peakDB: Double, ildDB: Double?) {
-        let engine = AVAudioEngine()
+    private func playToneOnDevice(deviceID: AudioDeviceID, tone: ToneSpec) async {
+        let playEngine = AVAudioEngine()
         let player = AVAudioPlayerNode()
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        let outFormat = engine.mainMixerNode.outputFormat(forBus: 0)
 
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: outFormat)
-
-        guard let chirpBuffer = buildChirpBuffer(format: outFormat, duration: 0.45) else {
-            return (-90.0, -90.0, nil)
+        // Route playback straight to the physical target speaker even if MARC Spatial Audio was active
+        var pinned = false
+        if deviceID != 0, let audioUnit = playEngine.outputNode.audioUnit {
+            var dev = deviceID
+            let status = AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &dev,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+            pinned = (status == noErr)
         }
 
-        let collector = SampleCollector()
+        var prevDefaultOut: AudioDeviceID?
+        if !pinned, deviceID != 0 {
+            prevDefaultOut = coreAudio.defaultOutputDeviceID()
+            if prevDefaultOut != deviceID {
+                coreAudio.setDefaultOutputDevice(deviceID)
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        defer {
+            if let prev = prevDefaultOut, prev != 0, prev != deviceID {
+                coreAudio.setDefaultOutputDevice(prev)
+            }
+        }
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-            collector.append(buffer)
+        let outFormat = playEngine.outputNode.outputFormat(forBus: 0)
+        playEngine.attach(player)
+        playEngine.connect(player, to: playEngine.mainMixerNode, format: outFormat)
+        playEngine.connect(playEngine.mainMixerNode, to: playEngine.outputNode, format: outFormat)
+
+        guard let buffer = buildSweepBuffer(format: outFormat, tone: tone) else {
+            return
         }
 
         do {
-            try engine.start()
+            try playEngine.start()
             player.play()
-            player.scheduleBuffer(chirpBuffer, at: nil, options: [], completionHandler: nil)
-            try? await Task.sleep(nanoseconds: 620_000_000)
+            player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+            let waitNs = UInt64((tone.durationSec + 0.08) * 1_000_000_000.0)
+            try? await Task.sleep(nanoseconds: waitNs)
         } catch {
-            inputNode.removeTap(onBus: 0)
-            engine.stop()
-            return (-90.0, -90.0, nil)
+            // Fall through cleanly so engine tears down
         }
 
-        inputNode.removeTap(onBus: 0)
         player.stop()
-        engine.stop()
+        playEngine.stop()
+        playEngine.reset()
+    }
 
+    private func analyzeCaptured(collector: SampleCollector, inputChannels: Int) -> ProbeMeasurement {
         let (s0, s1) = collector.drain()
-
         let rms0 = computeRMS(s0)
         let peak0 = computePeak(s0)
         let rmsDB = 20.0 * log10(max(rms0, 1e-6))
@@ -214,27 +341,25 @@ public final class AcousticLocator: @unchecked Sendable {
             let rightDB = 20.0 * log10(max(rms1, 1e-6))
             ildDB = rightDB - leftDB
         }
-        return (rmsDB, peakDB, ildDB)
+        return ProbeMeasurement(rmsDB: rmsDB, peakDB: peakDB, ildDB: ildDB)
     }
 
-    private func buildChirpBuffer(format: AVAudioFormat, duration: Double) -> AVAudioPCMBuffer? {
-        let sampleRate = format.sampleRate
-        let frameCount = AVAudioFrameCount(sampleRate * duration)
+    private func buildSweepBuffer(format: AVAudioFormat, tone: ToneSpec) -> AVAudioPCMBuffer? {
+        let sampleRate = max(format.sampleRate, 44100.0)
+        let frameCount = AVAudioFrameCount(sampleRate * tone.durationSec)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
             return nil
         }
         buffer.frameLength = frameCount
         guard let channelData = buffer.floatChannelData else { return nil }
 
-        let f0 = 700.0
-        let f1 = 2600.0
-        let fadeFrames = Int(sampleRate * 0.03)
+        let fadeFrames = max(Int(sampleRate * 0.025), 1)
         let total = Int(frameCount)
-        let amplitude: Float = 0.28
+        let k = (tone.endHz - tone.startHz) / max(tone.durationSec, 0.001)
 
         for i in 0..<total {
             let t = Double(i) / sampleRate
-            let phase = 2.0 * Double.pi * (f0 * t + (f1 - f0) * (t * t) / (2.0 * duration))
+            let phase = 2.0 * Double.pi * (tone.startHz * t + 0.5 * k * t * t)
             var env: Float = 1.0
             if i < fadeFrames {
                 env = Float(0.5 * (1.0 - cos(Double.pi * Double(i) / Double(fadeFrames))))
@@ -242,7 +367,7 @@ public final class AcousticLocator: @unchecked Sendable {
                 let rem = total - i
                 env = Float(0.5 * (1.0 - cos(Double.pi * Double(rem) / Double(fadeFrames))))
             }
-            let sample = amplitude * env * Float(sin(phase))
+            let sample = tone.amplitude * env * Float(sin(phase))
             for ch in 0..<Int(format.channelCount) {
                 channelData[ch][i] = sample
             }
