@@ -397,16 +397,20 @@ public struct MenuBarPopoverView: View {
                     Text("Stereo Arrangement")
                         .font(.system(size: 12, weight: .semibold))
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { state.spatialMode },
-                        set: { state.setSpatialMode($0) }
-                    )) {
-                        ForEach(SpatialArrangementMode.allCases, id: \.self) { m in
-                            Text(m.label).tag(m)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    MagneticSwitchSlider(
+                        options: SpatialArrangementMode.allCases,
+                        selection: Binding(
+                            get: { state.spatialMode },
+                            set: { state.setSpatialMode($0) }
+                        ),
+                        title: \.label,
+                        height: 24,
+                        fontSize: 11.0,
+                        trackSpacing: 2,
+                        innerPadding: 2.5,
+                        showMagnetDots: false,
+                        uniformFontSize: true
+                    )
                     .frame(width: 170)
                 }
 
@@ -508,20 +512,23 @@ public struct MenuBarPopoverView: View {
 
                             Spacer()
 
-                            Picker("", selection: Binding(
-                                get: { placement.distance },
-                                set: { newDist in
-                                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                                    state.setSpatialDistance(endpointID: ep.id, distance: newDist)
-                                }
-                            )) {
-                                ForEach(SpatialDistance.allCases, id: \.self) { dist in
-                                    Text(dist.label).tag(dist)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .controlSize(.small)
+                            MagneticSwitchSlider(
+                                options: SpatialDistance.allCases,
+                                selection: Binding(
+                                    get: { placement.distance },
+                                    set: { newDist in
+                                        if state.spatialMode != .manual { state.setSpatialMode(.manual) }
+                                        state.setSpatialDistance(endpointID: ep.id, distance: newDist)
+                                    }
+                                ),
+                                title: \.label,
+                                height: 22,
+                                fontSize: 10.5,
+                                trackSpacing: 2,
+                                innerPadding: 2.5,
+                                showMagnetDots: false,
+                                uniformFontSize: true
+                            )
                             .frame(width: 165)
                         }
                     }
@@ -1016,7 +1023,7 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> String
-    var namespace: Namespace.ID
+    var namespace: Namespace.ID? = nil
     var height: CGFloat = 30
     var fontSize: CGFloat = 11.5
     var dotSize: CGFloat = 4.5
@@ -1027,9 +1034,11 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
     var uniformFontSize: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var internalNamespace
     private let magnetGlow = Color(red: 0.14, green: 0.96, blue: 0.38)
 
     var body: some View {
+        let activeNamespace = namespace ?? internalNamespace
         let isLight = (colorScheme == .light)
         let trackGradient = isLight
             ? LinearGradient(colors: [Color.black.opacity(0.14), Color.black.opacity(0.07)], startPoint: .top, endPoint: .bottom)
@@ -1107,7 +1116,7 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
                                                 .strokeBorder(carriageBorder, lineWidth: 0.85)
                                         )
                                         .shadow(color: .black.opacity(isLight ? 0.16 : 0.45), radius: 2.2, y: 1.2)
-                                        .matchedGeometryEffect(id: "magneticSwitchCarriage", in: namespace)
+                                        .matchedGeometryEffect(id: "magneticSwitchCarriage", in: activeNamespace)
                                 }
                             }
                             .contentShape(RoundedRectangle(cornerRadius: innerR, style: .continuous))
