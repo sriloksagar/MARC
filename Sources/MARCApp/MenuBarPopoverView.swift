@@ -10,6 +10,7 @@ public struct MenuBarPopoverView: View {
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
     @Namespace private var tabMagnetNamespace
+    @Namespace private var modeMagnetNamespace
 
     enum PopoverTab: String, CaseIterable {
         case volumes = "Volumes"
@@ -65,15 +66,7 @@ public struct MenuBarPopoverView: View {
                     }
                 )
 
-                brightGreenActionButton(
-                    title: state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs",
-                    systemImage: "waveform.badge.magnifyingglass",
-                    isBusy: state.isDetecting,
-                    isDisabled: state.isDetecting,
-                    height: topControlHeight
-                ) {
-                    state.detectAudioOutputs()
-                }
+                Spacer()
 
                 Text("MARC")
                     .font(.custom("Montserrat-BoldItalic", size: 21))
@@ -83,9 +76,13 @@ public struct MenuBarPopoverView: View {
                     .frame(height: topControlHeight, alignment: .center)
             }
 
-            MagneticTabSwitch(
+            MagneticSwitchSlider(
+                options: PopoverTab.allCases,
                 selection: $selectedTab,
-                namespace: tabMagnetNamespace
+                title: \.rawValue,
+                namespace: tabMagnetNamespace,
+                height: 30,
+                fontSize: 11.5
             )
         }
     }
@@ -93,16 +90,26 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        let faderHeight = max(138, min(176, state.popoverSize.height - 275))
-        let rightFaderHeight = max(106, faderHeight - 32)
-        let leftBoxWidth = max(104, min(122, round(state.popoverSize.width * 0.265)))
+        let faderHeight = max(126, min(162, state.popoverSize.height - 292))
+        let boxControlHeight: CGFloat = 26
+        let leftBoxWidth = max(128, min(144, round(state.popoverSize.width * 0.305)))
         let isLocked = !state.balanceMode.allowsIndividualControl
 
         return VStack(spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
-                // Bounded Box 1 (Left): Combined Volume vertical fader
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
+                // Bounded Box 1 (Left): Detect Audio Outputs (top) + Combined Volume vertical fader
+                VStack(spacing: 10) {
+                    brightGreenActionButton(
+                        title: state.isDetecting ? "Detecting…" : "Detect Audio Outputs",
+                        systemImage: "waveform.badge.magnifyingglass",
+                        isBusy: state.isDetecting,
+                        isDisabled: state.isDetecting,
+                        height: boxControlHeight,
+                        fontSize: 10.5
+                    ) {
+                        state.detectAudioOutputs()
+                    }
+
                     VerticalMixerFader(
                         title: "Combined Volume",
                         subtitle: "Multi-Output",
@@ -135,20 +142,23 @@ public struct MenuBarPopoverView: View {
                         .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
                 )
 
-                // Bounded Box 2 (Right): Audio Modes + Side-by-Side Vertical Faders
+                // Bounded Box 2 (Right): Magnetic Audio Modes + Side-by-Side Vertical Faders
                 VStack(spacing: 10) {
-                    Picker("", selection: Binding(
-                        get: { state.balanceMode },
-                        set: { state.setBalanceMode($0) }
-                    )) {
-                        ForEach(BalanceMode.allCases, id: \.self) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(height: 22)
+                    MagneticSwitchSlider(
+                        options: BalanceMode.allCases,
+                        selection: Binding(
+                            get: { state.balanceMode },
+                            set: { state.setBalanceMode($0) }
+                        ),
+                        title: \.label,
+                        namespace: modeMagnetNamespace,
+                        height: boxControlHeight,
+                        fontSize: 10.2,
+                        dotSize: 3.8,
+                        hSpacing: 3.5,
+                        trackSpacing: 2,
+                        innerPadding: 2.5
+                    )
 
                     if state.endpoints.isEmpty {
                         Spacer()
@@ -160,10 +170,10 @@ public struct MenuBarPopoverView: View {
                         Spacer()
                     } else if state.endpoints.count > 3 {
                         ScrollView(.horizontal, showsIndicators: true) {
-                            endpointList(isLocked: isLocked, trackHeight: rightFaderHeight)
+                            endpointList(isLocked: isLocked, trackHeight: faderHeight)
                         }
                     } else {
-                        endpointList(isLocked: isLocked, trackHeight: rightFaderHeight)
+                        endpointList(isLocked: isLocked, trackHeight: faderHeight)
                     }
                 }
                 .padding(10)
@@ -324,23 +334,26 @@ public struct MenuBarPopoverView: View {
         isBusy: Bool,
         isDisabled: Bool,
         height: CGFloat? = nil,
+        fontSize: CGFloat = 11.5,
         action: @escaping () -> Void
     ) -> some View {
         let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
         return Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if isBusy {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Image(systemName: systemImage)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: fontSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: fontSize, weight: .semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .foregroundStyle(Color.black.opacity(0.90))
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .padding(.vertical, height == nil ? 7 : 0)
             .frame(height: height)
@@ -991,13 +1004,20 @@ private struct CenteredPowerGlyph: Shape {
     }
 }
 
-/// Recessed hardware magnetic track switch for Volumes / Spatial / Shortcuts with per-slot magnet detents and spring snap glide.
-private struct MagneticTabSwitch: View {
-    @Binding var selection: MenuBarPopoverView.PopoverTab
+/// Generic recessed hardware magnetic track switch with per-slot magnet detents, Light/Dark adaptive styling, and spring snap glide.
+private struct MagneticSwitchSlider<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
     var namespace: Namespace.ID
-    @Environment(\.colorScheme) private var colorScheme
+    var height: CGFloat = 30
+    var fontSize: CGFloat = 11.5
+    var dotSize: CGFloat = 4.5
+    var hSpacing: CGFloat = 5
+    var trackSpacing: CGFloat = 3
+    var innerPadding: CGFloat = 3
 
-    private let tabs = MenuBarPopoverView.PopoverTab.allCases
+    @Environment(\.colorScheme) private var colorScheme
     private let magnetGlow = Color(red: 0.14, green: 0.96, blue: 0.38)
 
     var body: some View {
@@ -1014,29 +1034,29 @@ private struct MagneticTabSwitch: View {
         let carriageBorder = isLight
             ? LinearGradient(colors: [Color.white, Color.black.opacity(0.16)], startPoint: .top, endPoint: .bottom)
             : LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.06), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+        let cornerR: CGFloat = max(height * 0.28, 7)
+        let innerR: CGFloat = max(cornerR - 2, 5.5)
 
         GeometryReader { geo in
             ZStack {
-                // Machined track channel
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                     .fill(trackGradient)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                             .strokeBorder(trackBorder, lineWidth: 0.85)
                     )
 
-                HStack(spacing: 3) {
-                    ForEach(tabs, id: \.self) { tab in
-                        let isSelected = (selection == tab)
+                HStack(spacing: trackSpacing) {
+                    ForEach(options, id: \.self) { option in
+                        let isSelected = (selection == option)
                         Button {
-                            selectTab(tab)
+                            selectOption(option)
                         } label: {
-                            HStack(spacing: 5) {
-                                // Magnetic pole pin at every option slot
+                            HStack(spacing: hSpacing) {
                                 ZStack {
                                     Circle()
                                         .fill(Color.black.opacity(isLight ? 0.25 : 0.55))
-                                        .frame(width: 6.5, height: 6.5)
+                                        .frame(width: dotSize + 2, height: dotSize + 2)
                                     Circle()
                                         .fill(
                                             RadialGradient(
@@ -1047,63 +1067,65 @@ private struct MagneticTabSwitch: View {
                                                         : [Color(white: 0.45), Color(white: 0.22)]),
                                                 center: UnitPoint(x: 0.35, y: 0.30),
                                                 startRadius: 0.2,
-                                                endRadius: 3
+                                                endRadius: dotSize * 0.7
                                             )
                                         )
-                                        .frame(width: 4.5, height: 4.5)
-                                        .shadow(color: isSelected ? magnetGlow.opacity(0.85) : .clear, radius: 3)
+                                        .frame(width: dotSize, height: dotSize)
+                                        .shadow(color: isSelected ? magnetGlow.opacity(0.85) : .clear, radius: 2.8)
                                 }
 
-                                Text(tab.rawValue)
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                Text(title(option))
+                                    .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                                     .foregroundStyle(
                                         isSelected
                                             ? (isLight ? Color.black.opacity(0.90) : Color.white.opacity(0.95))
                                             : (isLight ? Color.black.opacity(0.62) : Color.white.opacity(0.58))
                                     )
                             }
+                            .padding(.horizontal, 3)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background {
                                 if isSelected {
-                                    // Raised magnetic slider carriage that smoothly glides across slots
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: innerR, style: .continuous)
                                         .fill(carriageGradient)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: innerR, style: .continuous)
                                                 .strokeBorder(carriageBorder, lineWidth: 0.85)
                                         )
                                         .shadow(color: .black.opacity(isLight ? 0.16 : 0.45), radius: 2.2, y: 1.2)
-                                        .matchedGeometryEffect(id: "magneticTabSlider", in: namespace)
+                                        .matchedGeometryEffect(id: "magneticSwitchCarriage", in: namespace)
                                 }
                             }
-                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: innerR, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(3)
+                .padding(innerPadding)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerR, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { drag in
-                        let slotW = max(geo.size.width / CGFloat(tabs.count), 1)
-                        let idx = min(max(Int(drag.location.x / slotW), 0), tabs.count - 1)
-                        let target = tabs[idx]
+                        let slotW = max(geo.size.width / CGFloat(max(options.count, 1)), 1)
+                        let idx = min(max(Int(drag.location.x / slotW), 0), options.count - 1)
+                        let target = options[idx]
                         if selection != target {
-                            selectTab(target)
+                            selectOption(target)
                         }
                     }
             )
         }
-        .frame(height: 30)
+        .frame(height: height)
     }
 
-    private func selectTab(_ tab: MenuBarPopoverView.PopoverTab) {
-        guard selection != tab else { return }
+    private func selectOption(_ option: Option) {
+        guard selection != option else { return }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         withAnimation(.spring(response: 0.28, dampingFraction: 0.74, blendDuration: 0.08)) {
-            selection = tab
+            selection = option
         }
     }
 }
