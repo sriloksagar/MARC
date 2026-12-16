@@ -41,7 +41,7 @@ public struct MenuBarPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: state.popoverSize.width, height: state.popoverSize.height)
+        .frame(width: state.popoverSize.width, height: state.popoverSize.height, alignment: .top)
         .onDisappear {
             stopRecording()
         }
@@ -488,17 +488,6 @@ public struct MenuBarPopoverView: View {
                     spatialPlusSlot(direction: .down)
                     Spacer()
                 }
-
-                // Human figure at the bottom showing relative listener position
-                VStack(spacing: 1) {
-                    Image(systemName: "figure.stand")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text("You (Listener)")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 2)
             }
             .padding(10)
             .frame(maxWidth: .infinity)
