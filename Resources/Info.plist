@@ -28,10 +28,14 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>MARC checks Bluetooth audio device class to distinguish speakers from headphones so headphones stay excluded from multi-output routing.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>MARC checks Bluetooth audio device class to distinguish speakers from headphones.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MARC uses your microphone to measure speaker distance and left/center/right placement during Automatic Spatial Audio calibration.</string>
+    <string>MARC uses your microphone only during Automatic Spatial Audio calibration to detect speaker placement, then turns it off.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>
