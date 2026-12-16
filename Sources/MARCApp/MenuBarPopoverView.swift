@@ -33,8 +33,9 @@ public struct MenuBarPopoverView: View {
                 spatialSection
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             case .shortcuts:
-                ScrollView(.vertical, showsIndicators: true) {
+                LegacyVerticalScrollView {
                     shortcutsSection
+                        .padding(.trailing, 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -1186,5 +1187,60 @@ private struct MagneticSwitchSlider<Option: Hashable>: View {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.74, blendDuration: 0.08)) {
             selection = option
         }
+    }
+}
+
+/// AppKit-backed vertical scroll view that always shows the vertical scrollbar along the right edge
+/// aligned flush with the parent container's trailing edge, shifting scrolled content cleanly left.
+private struct LegacyVerticalScrollView<Content: View>: NSViewRepresentable {
+    @ViewBuilder let content: Content
+
+    final class FlippedClipView: NSClipView {
+        override var isFlipped: Bool { true }
+    }
+
+    final class Coordinator {
+        var hostingView: NSHostingView<AnyView>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        let clipView = FlippedClipView()
+        clipView.drawsBackground = false
+        scrollView.contentView = clipView
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
+        scrollView.verticalScrollElasticity = .allowed
+
+        let hosting = NSHostingView(rootView: AnyView(content))
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.documentView = hosting
+        context.coordinator.hostingView = hosting
+
+        NSLayoutConstraint.activate([
+            hosting.topAnchor.constraint(equalTo: clipView.topAnchor),
+            hosting.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
+            hosting.widthAnchor.constraint(equalTo: clipView.widthAnchor)
+        ])
+        DispatchQueue.main.async {
+            scrollView.tile()
+            scrollView.reflectScrolledClipView(clipView)
+        }
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
+        context.coordinator.hostingView?.rootView = AnyView(content)
+        context.coordinator.hostingView?.invalidateIntrinsicContentSize()
+        scrollView.tile()
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 }
