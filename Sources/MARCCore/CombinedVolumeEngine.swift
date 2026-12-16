@@ -449,6 +449,27 @@ public final class CombinedVolumeEngine: @unchecked Sendable {
     }
 
     @discardableResult
+    public func setSpatialPlacementsBatch(
+        _ updates: [String: SpatialPlacement],
+        endpoints: [AudioEndpoint],
+        currentCombined: Double,
+        syncDDC: Bool = false
+    ) -> [String: Double] {
+        var cfg = VolumeStateStore.load()
+        for (id, placement) in updates {
+            cfg.spatialPlacements[id] = placement
+        }
+        VolumeStateStore.save(cfg)
+
+        let active = activeEndpoints(from: endpoints)
+        applySpatialBalance(endpoints: active, config: cfg)
+        if cfg.balanceMode != .custom {
+            return applyBalanceMode(cfg.balanceMode, endpoints: active, currentCombined: currentCombined, syncDDC: syncDDC)
+        }
+        return [:]
+    }
+
+    @discardableResult
     public func setSpatialPlacement(
         endpointID: String,
         placement: SpatialPlacement,

@@ -167,6 +167,7 @@ public final class AcousticLocator: @unchecked Sendable {
 
         var results: [AcousticProbeResult] = []
         var lowSNRNames: [String] = []
+        var usedCells = Set<SpatialGridCell>()
 
         for m in rawMeasurements {
             if m.snrDB < 6.0 {
@@ -190,7 +191,17 @@ public final class AcousticLocator: @unchecked Sendable {
                 dir = prevDir
             }
 
-            let placement = SpatialPlacement(direction: dir, distance: .normal, measuredDB: m.rmsDB)
+            let preferred = SpatialGridCell.preferredCells(for: dir)
+            let chosenCell = preferred.first(where: { !usedCells.contains($0) }) ?? SpatialGridCell.from(direction: dir)
+            usedCells.insert(chosenCell)
+
+            let placement = SpatialPlacement(
+                direction: chosenCell.direction,
+                distance: .normal,
+                measuredDB: m.rmsDB,
+                gridCol: chosenCell.col,
+                gridRow: chosenCell.row
+            )
             results.append(AcousticProbeResult(
                 endpointID: m.endpoint.id,
                 endpointName: m.endpoint.name,

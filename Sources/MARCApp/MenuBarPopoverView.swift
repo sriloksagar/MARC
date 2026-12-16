@@ -8,6 +8,9 @@ public struct MenuBarPopoverView: View {
     @State private var selectedTab: PopoverTab = .volumes
     @State private var recordingAction: ShortcutActionID?
     @State private var keyMonitor: Any?
+    @State private var draggedEndpointID: String?
+    @State private var dragTranslation: CGSize = .zero
+    @State private var hoveredGridCell: SpatialGridCell?
     @Namespace private var tabMagnetNamespace
     @Namespace private var modeMagnetNamespace
 
@@ -490,27 +493,9 @@ public struct MenuBarPopoverView: View {
                 .padding(.horizontal, 2)
                 .frame(minHeight: 24)
 
-                // + Symbol 5-Dropdown Spatial Grid
-                VStack(spacing: 5) {
-                    HStack {
-                        Spacer()
-                        spatialPlusSlot(direction: .up)
-                        Spacer()
-                    }
-
-                    HStack(spacing: 8) {
-                        spatialPlusSlot(direction: .left)
-                        spatialPlusSlot(direction: .center)
-                        spatialPlusSlot(direction: .right)
-                    }
-
-                    HStack {
-                        Spacer()
-                        spatialPlusSlot(direction: .down)
-                        Spacer()
-                    }
-                }
-                .padding(.top, 2)
+                // Movable macOS Displays-style 3x3 Spatial Tile Grid
+                spatialTileGrid
+                    .padding(.top, 2)
             }
             .padding(10)
             .frame(maxWidth: .infinity)
@@ -535,7 +520,7 @@ public struct MenuBarPopoverView: View {
             }
             return "Tap Automatic to scan speakers (\(state.availableMicLabel))"
         }
-        return "Manual layout — click any position below to assign an audio output"
+        return "Drag any speaker tile across the 3×3 grid to arrange"
     }
 
     private var spatialMicStatusBadge: some View {
@@ -608,103 +593,194 @@ public struct MenuBarPopoverView: View {
         return "Installed • waiting for audio routing"
     }
 
-    private func spatialPlusSlot(direction: SpatialDirection) -> some View {
-        let assigned = state.endpoints.filter {
-            (state.spatialPlacements[$0.id]?.direction ?? .center) == direction
-        }
-        let hasAssigned = !assigned.isEmpty
-        let slotColor: Color = assigned.first.map { accentColor(for: $0.role) } ?? Color.primary
-        let boxText = hasAssigned
-            ? assigned.map { shortLabel($0.name) }.joined(separator: ", ")
-            : "None"
-        let boxWidth = max(106, floor((state.popoverSize.width - 74) / 3))
+    private var spatialTileGrid: some View {
+        let cellH: CGFloat = 42
+        let colGap: CGFloat = 6
+        let rowGap: CGFloat = 6
+        let totalH = cellH * 3 + rowGap * 2
+        let layout = SpatialPlacement.resolveGridLayout(
+            endpoints: state.endpoints,
+            placements: state.spatialPlacements
+        )
+        let activeDragAccent: Color = state.endpoints
+            .first(where: { $0.id == draggedEndpointID })
+            .map { accentColor(for: $0.role) } ?? .accentColor
 
-        return Button {
-            if state.spatialMode != .manual {
-                state.setSpatialMode(.manual)
+        return GeometryReader { geo in
+            let cellW = max((geo.size.width - colGap * 2) / 3, 60)
+
+            ZStack(alignment: .topLeading) {
+                // Almost-invisible 3x3 target tile grid (reveals guides gently while dragging)
+                ForEach(0..<3, id: \.self) { row in
+                    ForEach(0..<3, id: \.self) { col in
+                        let cell = SpatialGridCell(col: col, row: row)
+                        let cx = CGFloat(col) * (cellW + colGap) + cellW / 2
+                        let cy = CGFloat(row) * (cellH + rowGap) + cellH / 2
+                        let isDragging = (draggedEndpointID != nil)
+                        let isHovered = (isDragging && hoveredGridCell == cell)
+
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(
+                                isHovered
+                                    ? activeDragAccent.opacity(0.20)
+                                    : (isDragging ? Color.primary.opacity(0.038) : Color.primary.opacity(0.016))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(
+                                        isHovered
+                                            ? activeDragAccent.opacity(0.85)
+                                            : (isDragging ? Color.primary.opacity(0.14) : Color.primary.opacity(0.04)),
+                                        style: isHovered
+                                            ? StrokeStyle(lineWidth: 1.5)
+                                            : StrokeStyle(lineWidth: isDragging ? 0.85 : 0.5, dash: isDragging ? [3, 3] : [])
+                                    )
+                            )
+                            .frame(width: cellW, height: cellH)
+                            .position(x: cx, y: cy)
+                            .animation(.easeOut(duration: 0.14), value: isHovered)
+                    }
+                }
+
+                // Live detected audio output tiles (macOS Displays-style movable cards)
+                if state.endpoints.isEmpty {
+                    Text("No controllable audio outputs detected")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: geo.size.width, height: totalH)
+                } else {
+                    ForEach(state.endpoints) { ep in
+                        let cell = layout[ep.id] ?? SpatialGridCell(col: 1, row: 1)
+                        let baseX = CGFloat(cell.col) * (cellW + colGap) + cellW / 2
+                        let baseY = CGFloat(cell.row) * (cellH + rowGap) + cellH / 2
+                        let isDraggingThis = (draggedEndpointID == ep.id)
+                        let roleAccent = accentColor(for: ep.role)
+
+                        VStack(spacing: 3) {
+                            Image(systemName: ep.role.defaultSymbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(roleAccent)
+                                .frame(height: 16)
+
+                            Text(shortLabel(ep.name))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.72)
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(width: cellW - 2, height: cellH - 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(.regularMaterial)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(roleAccent.opacity(isDraggingThis ? 0.24 : 0.14))
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(
+                                    roleAccent.opacity(isDraggingThis ? 0.95 : 0.58),
+                                    lineWidth: isDraggingThis ? 1.4 : 0.9
+                                )
+                        )
+                        .shadow(
+                            color: .black.opacity(isDraggingThis ? 0.28 : 0.10),
+                            radius: isDraggingThis ? 7 : 2,
+                            y: isDraggingThis ? 3 : 1
+                        )
+                        .scaleEffect(isDraggingThis ? 1.06 : 1.0)
+                        .position(
+                            x: baseX + (isDraggingThis ? dragTranslation.width : 0),
+                            y: baseY + (isDraggingThis ? dragTranslation.height : 0)
+                        )
+                        .zIndex(isDraggingThis ? 50 : 1)
+                        .onTapGesture {
+                            if state.spatialMode != .manual {
+                                state.setSpatialMode(.manual)
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 2, coordinateSpace: .named("spatialGrid3x3"))
+                                .onChanged { value in
+                                    if draggedEndpointID != ep.id {
+                                        draggedEndpointID = ep.id
+                                        if state.spatialMode != .manual {
+                                            state.setSpatialMode(.manual)
+                                        }
+                                    }
+                                    dragTranslation = value.translation
+                                    let targetPt = CGPoint(
+                                        x: baseX + value.translation.width,
+                                        y: baseY + value.translation.height
+                                    )
+                                    hoveredGridCell = nearestGridCell(
+                                        to: targetPt,
+                                        cellW: cellW,
+                                        cellH: cellH,
+                                        colGap: colGap,
+                                        rowGap: rowGap
+                                    )
+                                }
+                                .onEnded { value in
+                                    let targetPt = CGPoint(
+                                        x: baseX + value.translation.width,
+                                        y: baseY + value.translation.height
+                                    )
+                                    let targetCell = nearestGridCell(
+                                        to: targetPt,
+                                        cellW: cellW,
+                                        cellH: cellH,
+                                        colGap: colGap,
+                                        rowGap: rowGap
+                                    )
+                                    let occupantID = layout.first(where: { $0.value == targetCell && $0.key != ep.id })?.key
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                        draggedEndpointID = nil
+                                        dragTranslation = .zero
+                                        hoveredGridCell = nil
+                                        state.setSpatialGridPosition(
+                                            endpointID: ep.id,
+                                            col: targetCell.col,
+                                            row: targetCell.row,
+                                            swapWithEndpointID: occupantID
+                                        )
+                                    }
+                                }
+                        )
+                    }
+                }
             }
-            showSpatialMenu(for: direction, assigned: assigned)
-        } label: {
-            HStack(spacing: 5) {
-                Text(direction.label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Text(boxText)
-                    .font(.system(size: 10.5, weight: hasAssigned ? .semibold : .regular))
-                    .foregroundStyle(hasAssigned ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(Color.primary.opacity(0.12)))
-            }
-            .padding(.horizontal, 8)
-            .frame(width: boxWidth, height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(hasAssigned ? slotColor.opacity(0.16) : Color.primary.opacity(0.065))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(hasAssigned ? slotColor.opacity(0.60) : Color.primary.opacity(0.14), lineWidth: 0.85)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .coordinateSpace(name: "spatialGrid3x3")
         }
-        .buttonStyle(.plain)
+        .frame(height: totalH)
     }
 
-    private func showSpatialMenu(for direction: SpatialDirection, assigned: [AudioEndpoint]) {
-        let menu = NSMenu(title: direction.label)
-
-        if direction != .center && !assigned.isEmpty {
-            let noneItem = NSMenuItem(title: "None", action: nil, keyEquivalent: "")
-            noneItem.representedObject = SpatialMenuAction(handler: { [weak state] in
-                guard let state else { return }
-                if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                for ep in assigned {
-                    state.setSpatialDirection(endpointID: ep.id, direction: .center)
+    private func nearestGridCell(
+        to point: CGPoint,
+        cellW: CGFloat,
+        cellH: CGFloat,
+        colGap: CGFloat,
+        rowGap: CGFloat
+    ) -> SpatialGridCell {
+        var best = SpatialGridCell(col: 1, row: 1)
+        var bestDistSq = CGFloat.greatestFiniteMagnitude
+        for row in 0..<3 {
+            for col in 0..<3 {
+                let cx = CGFloat(col) * (cellW + colGap) + cellW / 2
+                let cy = CGFloat(row) * (cellH + rowGap) + cellH / 2
+                let dx = point.x - cx
+                let dy = point.y - cy
+                let distSq = dx * dx + dy * dy
+                if distSq < bestDistSq {
+                    bestDistSq = distSq
+                    best = SpatialGridCell(col: col, row: row)
                 }
-            })
-            noneItem.target = SpatialMenuTarget.shared
-            noneItem.action = #selector(SpatialMenuTarget.invoke(_:))
-            menu.addItem(noneItem)
-            menu.addItem(.separator())
-        }
-
-        if state.endpoints.isEmpty {
-            let emptyItem = NSMenuItem(title: "No audio sources detected", action: nil, keyEquivalent: "")
-            emptyItem.isEnabled = false
-            menu.addItem(emptyItem)
-        } else {
-            for ep in state.endpoints {
-                let currentDir = state.spatialPlacements[ep.id]?.direction ?? .center
-                let item = NSMenuItem(title: ep.name, action: #selector(SpatialMenuTarget.invoke(_:)), keyEquivalent: "")
-                item.target = SpatialMenuTarget.shared
-                item.state = (currentDir == direction) ? .on : .off
-                item.representedObject = SpatialMenuAction(handler: { [weak state] in
-                    guard let state else { return }
-                    if state.spatialMode != .manual { state.setSpatialMode(.manual) }
-                    state.setSpatialDirection(endpointID: ep.id, direction: direction)
-                })
-                menu.addItem(item)
             }
         }
-
-        if let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }),
-           let contentView = window.contentView {
-            let winPt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
-            let viewPt = contentView.convert(winPt, from: nil)
-            menu.popUp(positioning: nil, at: viewPt, in: contentView)
-        } else {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        }
+        return best
     }
 
     private func shortLabel(_ name: String) -> String {
@@ -925,23 +1001,6 @@ public struct MenuBarPopoverView: View {
             keyMonitor = nil
         }
         recordingAction = nil
-    }
-}
-
-private final class SpatialMenuAction: NSObject {
-    let handler: @MainActor () -> Void
-    init(handler: @escaping @MainActor () -> Void) {
-        self.handler = handler
-    }
-}
-
-@MainActor
-private final class SpatialMenuTarget: NSObject {
-    static let shared = SpatialMenuTarget()
-
-    @objc func invoke(_ sender: NSMenuItem) {
-        guard let act = sender.representedObject as? SpatialMenuAction else { return }
-        act.handler()
     }
 }
 

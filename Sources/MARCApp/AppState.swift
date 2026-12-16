@@ -703,12 +703,39 @@ public final class AppState: ObservableObject {
     }
 
     public func setSpatialDirection(endpointID: String, direction: SpatialDirection) {
-        var placement = spatialPlacements[endpointID] ?? .default
-        placement.direction = direction
-        spatialPlacements[endpointID] = placement
-        let applied = engine.setSpatialPlacement(
-            endpointID: endpointID,
-            placement: placement,
+        let cell = SpatialGridCell.from(direction: direction)
+        setSpatialGridPosition(endpointID: endpointID, col: cell.col, row: cell.row, swapWithEndpointID: nil)
+    }
+
+    public func setSpatialGridPosition(
+        endpointID: String,
+        col: Int,
+        row: Int,
+        swapWithEndpointID: String?
+    ) {
+        let layout = SpatialPlacement.resolveGridLayout(endpoints: endpoints, placements: spatialPlacements)
+        let prevCell = layout[endpointID] ?? .init(col: 1, row: 1)
+        let targetCell = SpatialGridCell(col: col, row: row)
+
+        var batch: [String: SpatialPlacement] = [:]
+        var moved = spatialPlacements[endpointID] ?? .default
+        moved.gridCol = targetCell.col
+        moved.gridRow = targetCell.row
+        moved.direction = targetCell.direction
+        spatialPlacements[endpointID] = moved
+        batch[endpointID] = moved
+
+        if let swapID = swapWithEndpointID, swapID != endpointID {
+            var swapped = spatialPlacements[swapID] ?? .default
+            swapped.gridCol = prevCell.col
+            swapped.gridRow = prevCell.row
+            swapped.direction = prevCell.direction
+            spatialPlacements[swapID] = swapped
+            batch[swapID] = swapped
+        }
+
+        let applied = engine.setSpatialPlacementsBatch(
+            batch,
             endpoints: endpoints,
             currentCombined: combinedVolume,
             syncDDC: false
