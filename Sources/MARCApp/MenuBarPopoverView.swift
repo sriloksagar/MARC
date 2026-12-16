@@ -45,11 +45,15 @@ public struct MenuBarPopoverView: View {
 
     // MARK: - Header
 
+    private let topControlHeight: CGFloat = 26
+
     private var headerBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HardwareRedPowerButton(
                     isOn: state.isPowerOn,
+                    width: 34,
+                    height: topControlHeight,
                     onPressDown: {
                         state.performPowerHaptic()
                     },
@@ -60,12 +64,21 @@ public struct MenuBarPopoverView: View {
                     }
                 )
 
-                Spacer()
+                brightGreenActionButton(
+                    title: state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs",
+                    systemImage: "waveform.badge.magnifyingglass",
+                    isBusy: state.isDetecting,
+                    isDisabled: state.isDetecting,
+                    height: topControlHeight
+                ) {
+                    state.detectAudioOutputs()
+                }
 
                 Text("MARC")
-                    .font(.custom("Montserrat-BoldItalic", size: 15.5))
-                    .padding(.trailing, 2)
+                    .font(.custom("Montserrat-BoldItalic", size: 26))
+                    .padding(.trailing, 3)
                     .fixedSize()
+                    .frame(height: topControlHeight, alignment: .center)
             }
 
             Picker("", selection: $selectedTab) {
@@ -81,8 +94,8 @@ public struct MenuBarPopoverView: View {
     // MARK: - Volumes Tab
 
     private var volumesSection: some View {
-        let faderHeight = max(148, min(198, state.popoverSize.height - 320))
-        let rightFaderHeight = max(116, faderHeight - 32)
+        let faderHeight = max(138, min(176, state.popoverSize.height - 275))
+        let rightFaderHeight = max(106, faderHeight - 32)
         let leftBoxWidth = max(104, min(122, round(state.popoverSize.width * 0.265)))
         let isLocked = !state.balanceMode.allowsIndividualControl
 
@@ -267,23 +280,11 @@ public struct MenuBarPopoverView: View {
                 )
             }
 
-            // Detect Audio Outputs button
-            VStack(spacing: 4) {
-                brightGreenActionButton(
-                    title: state.isDetecting ? "Detecting Audio Outputs…" : "Detect Audio Outputs",
-                    systemImage: "waveform.badge.magnifyingglass",
-                    isBusy: state.isDetecting,
-                    isDisabled: state.isDetecting
-                ) {
-                    state.detectAudioOutputs()
-                }
-
-                if !state.discoverySummary.isEmpty {
-                    Text(state.discoverySummary)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+            if !state.discoverySummary.isEmpty {
+                Text(state.discoverySummary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
@@ -323,6 +324,7 @@ public struct MenuBarPopoverView: View {
         systemImage: String,
         isBusy: Bool,
         isDisabled: Bool,
+        height: CGFloat? = nil,
         action: @escaping () -> Void
     ) -> some View {
         let ledGreen = Color(red: 0.14, green: 0.96, blue: 0.38)
@@ -337,16 +339,18 @@ public struct MenuBarPopoverView: View {
                 }
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(Color.black.opacity(0.90))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
+            .padding(.vertical, height == nil ? 7 : 0)
+            .frame(height: height)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(ledGreen.opacity(isDisabled ? 0.55 : 0.94))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
             )
             .shadow(color: ledGreen.opacity(isDisabled ? 0.12 : 0.32), radius: 5, y: 1)
@@ -367,7 +371,7 @@ public struct MenuBarPopoverView: View {
     // MARK: - Spatial Tab
 
     private var spatialSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             // Mode Picker: Automatic (Acoustic) vs Manual (+ Grid)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -424,7 +428,7 @@ public struct MenuBarPopoverView: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
 
             // + Symbol 5-Dropdown Spatial Grid + Human Listener Figure
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 // Top: Up
                 HStack {
                     Spacer()
@@ -447,17 +451,17 @@ public struct MenuBarPopoverView: View {
                 }
 
                 // Human figure at the bottom showing relative listener position
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     Image(systemName: "figure.stand")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                     Text("You (Listener)")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
-            .padding(12)
+            .padding(10)
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -806,9 +810,11 @@ private final class SpatialMenuTarget: NSObject {
     }
 }
 
-/// Machined circular convex red hardware power button combining a camcorder-style backlit dome LED, centered power glyph, and tactile click haptics.
+/// Machined rounded-rectangular convex red hardware power button combining a camcorder-style backlit dome LED, centered power glyph, and tactile click haptics.
 private struct HardwareRedPowerButton: View {
     let isOn: Bool
+    var width: CGFloat = 36
+    var height: CGFloat = 28
     let onPressDown: () -> Void
     let onToggle: () -> Void
 
@@ -816,9 +822,14 @@ private struct HardwareRedPowerButton: View {
     @State private var isHovering = false
 
     var body: some View {
+        let outerRadius: CGFloat = 7
+        let innerWidth = max(width - 4, 20)
+        let innerHeight = max(height - 4, 18)
+        let innerRadius: CGFloat = 5.5
+
         ZStack {
             // Subtle machined dark bezel well
-            Circle()
+            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [Color.black.opacity(0.68), Color.black.opacity(0.32)],
@@ -826,9 +837,9 @@ private struct HardwareRedPowerButton: View {
                         endPoint: .bottomTrailing
                     )
                 )
-                .frame(width: 31, height: 31)
+                .frame(width: width, height: height)
                 .overlay(
-                    Circle()
+                    RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                         .strokeBorder(
                             LinearGradient(
                                 colors: [Color.black.opacity(0.55), Color.white.opacity(0.10)],
@@ -840,31 +851,31 @@ private struct HardwareRedPowerButton: View {
                 )
 
             // Raised convex backlit red hardware dome
-            Circle()
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                 .fill(
                     RadialGradient(
                         colors: domeColors,
-                        center: isPressed ? UnitPoint(x: 0.50, y: 0.52) : UnitPoint(x: 0.36, y: 0.30),
+                        center: isPressed ? UnitPoint(x: 0.50, y: 0.52) : UnitPoint(x: 0.34, y: 0.28),
                         startRadius: 0.5,
-                        endRadius: 17
+                        endRadius: max(innerWidth, innerHeight) * 0.72
                     )
                 )
-                .frame(width: 27, height: 27)
+                .frame(width: innerWidth, height: innerHeight)
                 .overlay(
                     // Convex top-left glass specular highlight
-                    Circle()
+                    RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                         .fill(
                             RadialGradient(
                                 colors: [Color.white.opacity(isPressed ? 0.08 : (isOn ? 0.30 : 0.18)), .clear],
-                                center: UnitPoint(x: 0.33, y: 0.27),
+                                center: UnitPoint(x: 0.30, y: 0.24),
                                 startRadius: 0,
-                                endRadius: 11.5
+                                endRadius: max(innerWidth, innerHeight) * 0.52
                             )
                         )
                 )
                 .overlay(
                     // Beveled rim catching top-left light and casting bottom-right shadow
-                    Circle()
+                    RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                         .strokeBorder(
                             LinearGradient(
                                 colors: isPressed
@@ -884,7 +895,7 @@ private struct HardwareRedPowerButton: View {
                 .shadow(color: isOn ? Color(red: 1.0, green: 0.18, blue: 0.08).opacity(isPressed ? 0.70 : 0.92) : .clear, radius: isPressed ? 3.5 : 5.5)
                 .shadow(color: isOn ? Color(red: 1.0, green: 0.10, blue: 0.04).opacity(isPressed ? 0.35 : 0.50) : .clear, radius: 11)
                 .shadow(color: .black.opacity(isPressed ? 0.25 : 0.68), radius: isPressed ? 0.6 : 2.4, x: 0, y: isPressed ? 0.4 : 1.5)
-                .scaleEffect(isPressed ? 0.94 : 1.0)
+                .scaleEffect(isPressed ? 0.95 : 1.0)
                 .overlay(
                     // True geometrically centered IEC power symbol
                     CenteredPowerGlyph()
@@ -894,11 +905,11 @@ private struct HardwareRedPowerButton: View {
                         )
                         .frame(width: 11, height: 11)
                         .shadow(color: Color.black.opacity(isOn ? 0.35 : 0.55), radius: 0.8, y: 0.5)
-                        .scaleEffect(isPressed ? 0.94 : 1.0)
+                        .scaleEffect(isPressed ? 0.95 : 1.0)
                 )
         }
-        .frame(width: 31, height: 31)
-        .contentShape(Circle())
+        .frame(width: width, height: height)
+        .contentShape(RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
         .animation(.easeInOut(duration: 0.16), value: isOn)
         .onHover { hovering in
             isHovering = hovering
@@ -906,7 +917,8 @@ private struct HardwareRedPowerButton: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let inside = hypot(value.location.x - 15.5, value.location.y - 15.5) <= 17.5
+                    let bounds = CGRect(x: -2, y: -2, width: width + 4, height: height + 4)
+                    let inside = bounds.contains(value.location)
                     if inside && !isPressed {
                         isPressed = true
                         onPressDown()
@@ -915,7 +927,8 @@ private struct HardwareRedPowerButton: View {
                     }
                 }
                 .onEnded { value in
-                    let inside = hypot(value.location.x - 15.5, value.location.y - 15.5) <= 17.5
+                    let bounds = CGRect(x: -2, y: -2, width: width + 4, height: height + 4)
+                    let inside = bounds.contains(value.location)
                     isPressed = false
                     if inside {
                         onToggle()
