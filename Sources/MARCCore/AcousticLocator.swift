@@ -64,14 +64,14 @@ public final class AcousticLocator: @unchecked Sendable {
     }
 
     private static let widebandTones: [ToneSpec] = [
-        ToneSpec(label: "low-mid sweep", startHz: 220.0, endHz: 650.0, durationSec: 0.28, amplitude: 0.30, channelMode: .both),
-        ToneSpec(label: "reference chirp", startHz: 700.0, endHz: 3600.0, durationSec: 0.36, amplitude: 0.28, channelMode: .both),
-        ToneSpec(label: "high spatial probe", startHz: 3200.0, endHz: 6800.0, durationSec: 0.28, amplitude: 0.24, channelMode: .both)
+        ToneSpec(label: "low-mid sweep", startHz: 220.0, endHz: 650.0, durationSec: 0.28, amplitude: 0.34, channelMode: .both),
+        ToneSpec(label: "reference chirp", startHz: 700.0, endHz: 3600.0, durationSec: 0.36, amplitude: 0.32, channelMode: .both),
+        ToneSpec(label: "high spatial probe", startHz: 3200.0, endHz: 6800.0, durationSec: 0.28, amplitude: 0.28, channelMode: .both)
     ]
 
     private static let stereoChannelTones: [ToneSpec] = [
-        ToneSpec(label: "left-channel probe", startHz: 850.0, endHz: 3400.0, durationSec: 0.24, amplitude: 0.28, channelMode: .leftOnly),
-        ToneSpec(label: "right-channel probe", startHz: 850.0, endHz: 3400.0, durationSec: 0.24, amplitude: 0.28, channelMode: .rightOnly)
+        ToneSpec(label: "left-channel probe", startHz: 850.0, endHz: 3400.0, durationSec: 0.24, amplitude: 0.32, channelMode: .leftOnly),
+        ToneSpec(label: "right-channel probe", startHz: 850.0, endHz: 3400.0, durationSec: 0.24, amplitude: 0.32, channelMode: .rightOnly)
     ]
 
     public init(coreAudio: CoreAudioController, ddcManager: DDCDisplayManager) {
@@ -204,10 +204,10 @@ public final class AcousticLocator: @unchecked Sendable {
             for other in controllable where other.id != target.id {
                 setEndpoint(other, volume: other.volume, muted: true)
             }
-            setEndpoint(target, volume: 0.60, muted: false)
+            setEndpoint(target, volume: 0.68, muted: false)
             let isDDC: Bool
             if case .ddc = target.controlKind { isDDC = true } else { isDDC = false }
-            let settleNs: UInt64 = isDDC ? 240_000_000 : 150_000_000
+            let settleNs: UInt64 = target.role == .bluetoothSpeaker ? 320_000_000 : (isDDC ? 260_000_000 : 150_000_000)
             try? await Task.sleep(nanoseconds: settleNs)
 
             var toneMeasurements: [ProbeMeasurement] = []
@@ -305,13 +305,13 @@ public final class AcousticLocator: @unchecked Sendable {
                 : "Calibrated \(results.count) speakers via \(micDesc) • Mic off."
         } else {
             baseSummary = stereoSplitActive
-                ? "Tested \(results.count) speakers via mono \(micDesc) • L/R stereo arranged • Mic off."
-                : "Tested \(results.count) speakers via mono \(micDesc) • Applied physical layout • Mic off."
+                ? "Tested \(results.count) speakers via mono \(micDesc) • 1ch mic can't sense L/R azimuth (use Manual or 2ch mic) • Mic off."
+                : "Tested \(results.count) speakers via mono \(micDesc) • 1ch mic can't sense L/R (placed default side; use Manual or 2ch mic) • Mic off."
         }
 
         let note = lowSNRNames.isEmpty
             ? baseSummary
-            : "\(baseSummary) Faint pickup on: \(lowSNRNames.joined(separator: ", "))."
+            : "\(baseSummary) Low pickup: \(lowSNRNames.joined(separator: ", "))."
 
         return AcousticScanReport(
             success: true,
@@ -502,7 +502,7 @@ public final class AcousticLocator: @unchecked Sendable {
             }
         } else {
             let ordered = deterministicStereoOrder(remaining)
-            let alternatingDirs: [SpatialDirection] = [.left, .right, .up, .down, .center]
+            let alternatingDirs: [SpatialDirection] = [.right, .left, .up, .down, .center]
             for (idx, m) in ordered.enumerated() {
                 let dir = alternatingDirs[idx % alternatingDirs.count]
                 assign(m, preferredDirection: dir)

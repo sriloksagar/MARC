@@ -207,4 +207,34 @@ final class VolumeMixEngineTests: XCTestCase {
         XCTAssertEqual(resolved["spkA"]?.direction, .right)
         XCTAssertEqual(resolved["spkB"]?.direction, .left)
     }
+
+    func testThreeSpeakerPlacesSingleBTOnRightAndAvoidsMirroring() {
+        let mac = makeEndpoint(id: "mac", name: "Mac mini Speakers", role: .nearFieldCenter)
+        let benq = makeEndpoint(id: "benq", name: "BenQ MA270U", role: .displayStereo, controlKind: .ddc(maxValue: 50))
+        let jbl = makeEndpoint(id: "jbl", name: "SouzaXJBLCharge", role: .bluetoothSpeaker)
+
+        // Mono mic fallback defaults single side speaker to Right (2, 1)
+        let monoMeas = [
+            AcousticRawMeasurement(endpoint: mac, rmsDB: -25.0, peakDB: -15.0, ildDB: nil, snrDB: 20.0),
+            AcousticRawMeasurement(endpoint: benq, rmsDB: -27.0, peakDB: -17.0, ildDB: nil, snrDB: 18.0),
+            AcousticRawMeasurement(endpoint: jbl, rmsDB: -24.0, peakDB: -14.0, ildDB: nil, snrDB: 21.0)
+        ]
+        let monoResolved = AcousticLocator.computeAutomaticPlacements(measurements: monoMeas, inputChannels: 1)
+        XCTAssertEqual(monoResolved["mac"]?.gridCell, SpatialGridCell(col: 1, row: 1))
+        XCTAssertEqual(monoResolved["benq"]?.gridCell, SpatialGridCell(col: 1, row: 0))
+        XCTAssertEqual(monoResolved["jbl"]?.gridCell, SpatialGridCell(col: 2, row: 1))
+        XCTAssertEqual(monoResolved["jbl"]?.direction, .right)
+
+        // Verify SpatialMatrixCalculator routes Right (rToR = 1.0) to JBL and Left (lToL = 1.0) to Mac mini / BenQ (no mirroring)
+        var cfg = SharedVolumeConfig.default
+        cfg.spatialPlacements = monoResolved
+        let coreAudio = CoreAudioController()
+        let routes = SpatialMatrixCalculator.computeRoutes(endpoints: [mac, benq, jbl], config: cfg, coreAudio: coreAudio)
+        let jblRoute = routes.first(where: { $0.endpointID == "jbl" })!
+        let macRoute = routes.first(where: { $0.endpointID == "mac" })!
+        XCTAssertEqual(jblRoute.rToR, 1.0, accuracy: 0.001)
+        XCTAssertLessThan(jblRoute.lToL, 0.30)
+        XCTAssertEqual(macRoute.lToL, 1.0, accuracy: 0.001)
+        XCTAssertLessThan(macRoute.rToR, 0.30)
+    }
 }

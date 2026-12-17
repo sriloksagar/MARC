@@ -521,12 +521,20 @@ public struct MenuBarPopoverView: View {
                     .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
             )
 
-            // Bottom Bounding Box: Spatial Arrangement (Automatic | Manual + Test Status + Mic Badge + 5-Key Grid)
-            VStack(spacing: 8) {
-                Text("Spatial Arrangement")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .lineLimit(1)
+            // Bottom Bounding Box: Spatial Arrangement (Header + Mic Badge | Automatic / Manual | 3x3 Grid | Bottom Flexible Status Text)
+            VStack(spacing: 7) {
+                ZStack {
+                    Text("Spatial Arrangement")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .lineLimit(1)
+
+                    HStack {
+                        Spacer()
+                        spatialMicStatusBadge
+                    }
+                }
+                .frame(height: 24)
 
                 MagneticSwitchSlider(
                     options: SpatialArrangementMode.allCases,
@@ -535,7 +543,7 @@ public struct MenuBarPopoverView: View {
                         set: { state.setSpatialMode($0, triggerScan: ($0 == .automatic)) }
                     ),
                     title: \.label,
-                    height: 26,
+                    height: 25,
                     fontSize: 11.5,
                     trackSpacing: 2.5,
                     innerPadding: 2.5,
@@ -549,26 +557,11 @@ public struct MenuBarPopoverView: View {
                 )
                 .frame(maxWidth: .infinity)
 
-                // Mic test status on the left, macOS-style mic activity indicator on the right
-                HStack(spacing: 8) {
-                    Text(spatialArrangementStatusText)
-                        .font(.system(size: 10.5, weight: state.isAcousticScanning ? .medium : .regular))
-                        .foregroundStyle(state.isAcousticScanning ? .primary : .secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: 6)
-
-                    spatialMicStatusBadge
-                }
-                .padding(.horizontal, 2)
-                .frame(height: 28)
-
                 // Movable macOS Displays-style 3x3 Spatial Tile Grid (locked during Automatic)
                 spatialTileGrid
                     .allowsHitTesting(state.spatialMode == .manual)
                     .opacity(state.spatialMode == .manual ? 1.0 : 0.78)
-                    .padding(.top, 2)
+                    .padding(.top, 1)
                     .onChange(of: state.spatialMode) { _, newMode in
                         if newMode == .automatic {
                             draggedEndpointID = nil
@@ -576,8 +569,24 @@ public struct MenuBarPopoverView: View {
                             hoveredGridCell = nil
                         }
                     }
+
+                // Bottom flexible status strip (full width, multi-line, never truncated)
+                Text(spatialArrangementStatusText)
+                    .font(.system(size: 10, weight: state.isAcousticScanning ? .medium : .regular))
+                    .foregroundStyle(state.isAcousticScanning ? .primary : .secondary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.035))
+                    )
             }
-            .padding(10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -596,9 +605,9 @@ public struct MenuBarPopoverView: View {
         }
         if state.spatialMode == .automatic {
             if !state.acousticStatusMessage.isEmpty {
-                return "\(state.acousticStatusMessage) (Switch to Manual to drag)"
+                return state.acousticStatusMessage
             }
-            return "Automatic layout locked — switch to Manual to rearrange"
+            return "Automatic layout active — switch to Manual to rearrange."
         }
         return "Drag any speaker tile across the 3×3 grid to arrange"
     }
@@ -674,9 +683,9 @@ public struct MenuBarPopoverView: View {
     }
 
     private var spatialTileGrid: some View {
-        let cellH: CGFloat = 42
+        let cellH: CGFloat = 38
         let colGap: CGFloat = 6
-        let rowGap: CGFloat = 6
+        let rowGap: CGFloat = 5
         let totalH = cellH * 3 + rowGap * 2
         let layout = SpatialPlacement.resolveGridLayout(
             endpoints: state.endpoints,
