@@ -86,30 +86,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let isSilent = appState.combinedMuted || pct == 0
         let customName = isSilent ? "MARC-MenuBar-Muted" : "MARC-MenuBar"
 
-        let img: NSImage?
+        let img: NSImage
         if let custom = Bundle.main.image(forResource: NSImage.Name(customName)) {
+            let targetHeight: CGFloat = 14.0
+            let aspect = custom.size.height > 0 ? (custom.size.width / custom.size.height) : (46.0 / 18.0)
             custom.isTemplate = true
-            custom.size = NSSize(width: 17, height: 17)
+            custom.size = NSSize(width: round(targetHeight * aspect * 10) / 10, height: targetHeight)
             img = custom
         } else {
-            let symbolName: String
-            if isSilent {
-                symbolName = "speaker.slash.fill"
-            } else if pct < 34 {
-                symbolName = "speaker.wave.1.fill"
-            } else if pct < 67 {
-                symbolName = "speaker.wave.2.fill"
-            } else {
-                symbolName = "speaker.wave.3.fill"
-            }
-            img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "MARC")
-            img?.isTemplate = true
+            img = renderFallbackMARCMenuBarImage(muted: isSilent)
         }
 
         button.image = img
         button.imagePosition = .imageLeading
         button.title = appState.combinedMuted ? " Mute" : " \(pct)%"
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    }
+
+    private func renderFallbackMARCMenuBarImage(muted: Bool) -> NSImage {
+        let size = NSSize(width: 38, height: 15)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let font = NSFont(name: "Montserrat-BoldItalic", size: 11.5)
+                ?? NSFont.boldSystemFont(ofSize: 11.5)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.black.withAlphaComponent(muted ? 0.42 : 1.0)
+            ]
+            let str = NSAttributedString(string: "MARC", attributes: attrs)
+            let strSize = str.size()
+            let pt = NSPoint(
+                x: (rect.width - strSize.width) / 2.0,
+                y: (rect.height - strSize.height) / 2.0
+            )
+            str.draw(at: pt)
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {

@@ -83,22 +83,20 @@ public struct VolumeBarSlider: View {
             HStack(spacing: 8) {
                 Button(action: onToggleMute) {
                     Group {
-                        if useMARCLogo,
-                           let nsImg = Bundle.main.image(forResource: NSImage.Name(isMuted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
-                            Image(nsImage: nsImg)
-                                .renderingMode(.template)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 15, height: 15)
+                        if useMARCLogo {
+                            Text("MARC")
+                                .font(.custom("Montserrat-BoldItalic", size: 8.5))
+                                .tracking(-0.2)
+                                .fixedSize()
                         } else {
                             Image(systemName: isMuted ? mutedIcon : icon)
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
                     }
                     .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: useMARCLogo ? 36 : 28, height: 28)
                     .background(
-                        Circle()
+                        RoundedRectangle(cornerRadius: useMARCLogo ? 14 : 14, style: .continuous)
                             .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
                     )
                 }
@@ -353,28 +351,26 @@ public struct VerticalMixerFader: View {
 
                 Button(action: onToggleMute) {
                     Group {
-                        if useMARCLogo,
-                           let nsImg = Bundle.main.image(forResource: NSImage.Name(isMuted ? "MARC-MenuBar-Muted" : "MARC-MenuBar")) {
-                            Image(nsImage: nsImg)
-                                .renderingMode(.template)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 13, height: 13)
+                        if useMARCLogo {
+                            Text("MARC")
+                                .font(.custom("Montserrat-BoldItalic", size: 7.5))
+                                .tracking(-0.2)
+                                .fixedSize()
                         } else {
                             Image(systemName: isMuted ? mutedIcon : icon)
                                 .font(.system(size: 11, weight: .semibold))
                         }
                     }
                     .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: useMARCLogo ? 30 : 24, height: useMARCLogo ? 18 : 24)
                     .background(
-                        Circle()
+                        Capsule(style: .continuous)
                             .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(!isInteractive)
-                .position(x: 24, y: 25)
+                .position(x: 24, y: useMARCLogo ? 26 : 25)
                 .help(isLocked ? "Switch to Custom to edit individually" : (isMuted ? "Unmute \(title)" : "Mute \(title)"))
             }
             .frame(width: 48, height: 38)
