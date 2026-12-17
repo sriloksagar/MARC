@@ -836,6 +836,7 @@ public struct MenuBarPopoverView: View {
                     }
                 }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.78), value: state.spatialPlacements)
             .coordinateSpace(name: "spatialGrid3x3")
         }
         .frame(height: totalH)

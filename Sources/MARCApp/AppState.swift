@@ -624,7 +624,7 @@ public final class AppState: ObservableObject {
     }
 
     private func refreshInputStatus() {
-        if let mic = engine.coreAudio.defaultInputDeviceInfo() {
+        if let mic = engine.coreAudio.physicalInputDeviceInfo() {
             availableMicLabel = "\(mic.name) (\(mic.channels)ch)"
         } else {
             availableMicLabel = "No microphone detected"
@@ -775,6 +775,18 @@ public final class AppState: ObservableObject {
                     }
                     let applied = eng.applyAcousticScanResults(
                         report,
+                        endpoints: self.endpoints,
+                        currentCombined: combinedNow,
+                        syncDDC: true
+                    )
+                    self.applyUpdatedEndpointVolumes(applied)
+                } else if self.spatialMode == .automatic {
+                    let fallback = AcousticLocator.fallbackAutomaticPlacements(endpoints: self.endpoints)
+                    for (id, placement) in fallback {
+                        self.spatialPlacements[id] = placement
+                    }
+                    let applied = eng.setSpatialPlacementsBatch(
+                        fallback,
                         endpoints: self.endpoints,
                         currentCombined: combinedNow,
                         syncDDC: true

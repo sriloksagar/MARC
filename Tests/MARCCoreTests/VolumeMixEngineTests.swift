@@ -129,4 +129,82 @@ final class VolumeMixEngineTests: XCTestCase {
         let benqRoute = routes.first(where: { $0.endpointID == "benq" })!
         XCTAssertEqual(benqRoute.softwareGain, 1.0, accuracy: 0.001)
     }
+
+    func testAutomaticPlacementResetsDeskStackOnMonoMic() {
+        let mac = makeEndpoint(id: "mac", name: "Mac mini Speakers", role: .nearFieldCenter)
+        let benq = makeEndpoint(id: "benq", name: "BenQ MA270U", role: .displayStereo, controlKind: .ddc(maxValue: 50))
+
+        let measurements = [
+            AcousticRawMeasurement(endpoint: mac, rmsDB: -24.0, peakDB: -15.0, ildDB: nil, snrDB: 22.0),
+            AcousticRawMeasurement(endpoint: benq, rmsDB: -28.0, peakDB: -18.0, ildDB: nil, snrDB: 18.0)
+        ]
+
+        let resolved = AcousticLocator.computeAutomaticPlacements(measurements: measurements, inputChannels: 1)
+        XCTAssertEqual(resolved["mac"]?.gridCell, SpatialGridCell(col: 1, row: 1))
+        XCTAssertEqual(resolved["mac"]?.direction, .center)
+        XCTAssertEqual(resolved["benq"]?.gridCell, SpatialGridCell(col: 1, row: 0))
+        XCTAssertEqual(resolved["benq"]?.direction, .up)
+
+        let fallback = AcousticLocator.fallbackAutomaticPlacements(endpoints: [mac, benq])
+        XCTAssertEqual(fallback["mac"]?.gridCell, SpatialGridCell(col: 1, row: 1))
+        XCTAssertEqual(fallback["benq"]?.gridCell, SpatialGridCell(col: 1, row: 0))
+    }
+
+    func testAutomaticPlacementSplitsTwoChannelSpeakersIntoLeftAndRightStereo() {
+        let jbl = makeEndpoint(id: "jbl", name: "SouzaXJBLCharge", role: .bluetoothSpeaker)
+        let acton = makeEndpoint(id: "acton", name: "Srilok’s ACTON", role: .bluetoothSpeaker)
+
+        // Stereo mic resolves relative L/R separation even with slight room bias (+0.6 dB)
+        let stereoMeas = [
+            AcousticRawMeasurement(endpoint: jbl, rmsDB: -22.0, peakDB: -12.0, ildDB: -1.1, snrDB: 25.0),
+            AcousticRawMeasurement(endpoint: acton, rmsDB: -20.0, peakDB: -10.0, ildDB: +2.0, snrDB: 27.0)
+        ]
+        let stereoResolved = AcousticLocator.computeAutomaticPlacements(measurements: stereoMeas, inputChannels: 2)
+        XCTAssertEqual(stereoResolved["jbl"]?.gridCell, SpatialGridCell(col: 0, row: 1))
+        XCTAssertEqual(stereoResolved["jbl"]?.direction, .left)
+        XCTAssertEqual(stereoResolved["acton"]?.gridCell, SpatialGridCell(col: 2, row: 1))
+        XCTAssertEqual(stereoResolved["acton"]?.direction, .right)
+
+        // Mono mic on two discrete peer speakers ALSO arranges them Left and Right
+        let monoMeas = [
+            AcousticRawMeasurement(endpoint: jbl, rmsDB: -22.0, peakDB: -12.0, ildDB: nil, snrDB: 25.0),
+            AcousticRawMeasurement(endpoint: acton, rmsDB: -20.0, peakDB: -10.0, ildDB: nil, snrDB: 27.0)
+        ]
+        let monoResolved = AcousticLocator.computeAutomaticPlacements(measurements: monoMeas, inputChannels: 1)
+        let dirs = Set([monoResolved["jbl"]?.direction, monoResolved["acton"]?.direction])
+        XCTAssertEqual(dirs, Set([.left, .right]))
+
+        // Verify SpatialMatrixCalculator splits Left & Right channels cleanly between the 2 speakers
+        var cfg = SharedVolumeConfig.default
+        cfg.spatialPlacements = monoResolved
+        let coreAudio = CoreAudioController()
+        let routes = SpatialMatrixCalculator.computeRoutes(endpoints: [jbl, acton], config: cfg, coreAudio: coreAudio)
+        let leftSpeaker = routes.first(where: { monoResolved[$0.endpointID]?.direction == .left })!
+        let rightSpeaker = routes.first(where: { monoResolved[$0.endpointID]?.direction == .right })!
+        XCTAssertEqual(leftSpeaker.lToL, 1.0, accuracy: 0.001)
+        XCTAssertEqual(leftSpeaker.rToL, 0.0, accuracy: 0.001)
+        XCTAssertEqual(rightSpeaker.rToR, 1.0, accuracy: 0.001)
+        XCTAssertEqual(rightSpeaker.lToR, 0.0, accuracy: 0.001)
+    }
+
+    func testAutomaticPlacementDetectsHardWiredLRChannelsEvenWithMonoMic() {
+        let spkA = makeEndpoint(id: "spkA", name: "Studio A", role: .externalFullRange)
+        let spkB = makeEndpoint(id: "spkB", name: "Studio B", role: .externalFullRange)
+
+        // Speaker A responds only to ch1 (Right), Speaker B responds only to ch0 (Left)
+        let meas = [
+            AcousticRawMeasurement(
+                endpoint: spkA, rmsDB: -25.0, peakDB: -16.0, ildDB: nil, snrDB: 20.0,
+                leftChRMSDB: -62.0, rightChRMSDB: -24.0
+            ),
+            AcousticRawMeasurement(
+                endpoint: spkB, rmsDB: -25.0, peakDB: -16.0, ildDB: nil, snrDB: 20.0,
+                leftChRMSDB: -23.0, rightChRMSDB: -61.0
+            )
+        ]
+
+        let resolved = AcousticLocator.computeAutomaticPlacements(measurements: meas, inputChannels: 1)
+        XCTAssertEqual(resolved["spkA"]?.direction, .right)
+        XCTAssertEqual(resolved["spkB"]?.direction, .left)
+    }
 }

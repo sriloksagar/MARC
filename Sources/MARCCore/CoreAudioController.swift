@@ -37,7 +37,7 @@ public final class CoreAudioController: @unchecked Sendable {
 
     // MARK: - Device Discovery
 
-    public func allOutputDevices() -> [AudioDeviceInfo] {
+    private func allDeviceIDs() -> [AudioDeviceID] {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -53,8 +53,11 @@ public final class CoreAudioController: @unchecked Sendable {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {
             return []
         }
+        return ids
+    }
 
-        return ids.compactMap { id in
+    public func allOutputDevices() -> [AudioDeviceInfo] {
+        return allDeviceIDs().compactMap { id in
             let outCh = outputChannelCount(id)
             guard outCh > 0 else { return nil }
             let name = getStringProperty(id, selector: kAudioObjectPropertyName) ?? "Audio Device \(id)"
@@ -272,6 +275,38 @@ public final class CoreAudioController: @unchecked Sendable {
         guard ch > 0 else { return nil }
         let name = getStringProperty(inID, selector: kAudioObjectPropertyName) ?? "Microphone"
         return (inID, name, ch)
+    }
+
+    /// Returns the active default input if it is a physical microphone, or else falls back to the best physical input (skipping virtual loopback drivers such as MARC Spatial Audio).
+    public func physicalInputDeviceInfo() -> (id: AudioDeviceID, name: String, channels: Int)? {
+        func isPhysicalInput(_ id: AudioDeviceID) -> Bool {
+            guard id != 0 else { return false }
+            let ch = inputChannelCount(id)
+            guard ch > 0 else { return false }
+            let transport = getUInt32Property(id, selector: kAudioDevicePropertyTransportType) ?? 0
+            if transport == kAudioDeviceTransportTypeVirtual || transport == kAudioDeviceTransportTypeAggregate {
+                return false
+            }
+            let uid = getStringProperty(id, selector: kAudioDevicePropertyDeviceUID) ?? ""
+            if uid == SpatialDriverInstaller.driverUID {
+                return false
+            }
+            return true
+        }
+
+        if let defID = getUInt32Property(AudioObjectID(kAudioObjectSystemObject), selector: kAudioHardwarePropertyDefaultInputDevice),
+           isPhysicalInput(defID) {
+            let ch = inputChannelCount(defID)
+            let name = getStringProperty(defID, selector: kAudioObjectPropertyName) ?? "Microphone"
+            return (defID, name, ch)
+        }
+
+        let candidates = allDeviceIDs().filter(isPhysicalInput).map { id in
+            let ch = inputChannelCount(id)
+            let name = getStringProperty(id, selector: kAudioObjectPropertyName) ?? "Microphone"
+            return (id: id, name: name, channels: ch)
+        }
+        return candidates.max { $0.channels < $1.channels }
     }
 
     /// Queries CoreAudio output device latency + safety offset + stream latency in milliseconds.
