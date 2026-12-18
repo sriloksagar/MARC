@@ -9,23 +9,25 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg">
+  <a href="https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg">
     <img src="https://img.shields.io/badge/Download-MARC.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download MARC.dmg" />
   </a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg">Direct Download (MARC.dmg v2.0.0)</a></strong> · <a href="https://github.com/sriloksagar/MARC/releases">GitHub Releases</a> · Apple Silicon (<code>arm64</code>), macOS 14+
+  <strong><a href="https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg">Direct Download (Latest MARC.dmg)</a></strong> · <a href="https://github.com/sriloksagar/MARC/releases">GitHub Releases</a> · Apple Silicon (<code>arm64</code>), macOS 14+
 </p>
 
 ---
 
 ## Install in 3 Steps
 
-1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg)** *(or browse all builds under [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
+1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg)** *(or browse all builds under [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
 2. **Open `MARC.dmg` and drag `MARC.app` into `Applications`.**
    > **First Launch (Gatekeeper):** Because MARC is ad-hoc signed, right-click `MARC.app` → **Open** *(or allow it under **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/MARC.app`)*.
 3. **Open MARC from your Menu Bar** and click **Detect Audio Outputs** — MARC automatically groups your Mac speakers, monitor, and speakers and balances them right away.
+
+> **HDMI & Monitor Volume Note:** External display volume control uses hardware **DDC/CI** (`IOAVService`). Enable **DDC/CI** in your monitor's on-screen menu, and note that on some Apple Silicon Macs (such as M1 built-in HDMI ports) macOS blocks hardware DDC over built-in HDMI — **USB-C / DisplayPort** works reliably (and M2+ HDMI works on most displays).
 
 *(Optional: Drag `marc` from the DMG to `~/.local/bin/marc` for CLI control, and double-click the files in `Shortcuts/` inside the DMG to add Apple Shortcuts.)*
 
