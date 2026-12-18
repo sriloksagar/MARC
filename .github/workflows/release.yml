@@ -38,8 +38,20 @@ jobs:
           chmod +x app/scripts/package_dmg.sh
           ./app/scripts/package_dmg.sh
 
+      - name: Check if release already exists
+        id: check_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload DMG to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/MARC.dmg
-          generate_release_notes: true
+          overwrite_files: true
+          generate_release_notes: ${{ steps.check_release.outputs.exists != 'true' }}
