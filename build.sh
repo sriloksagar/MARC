@@ -7,8 +7,8 @@ cd "$ROOT_DIR"
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 
 echo "==> Building MARCAudio.driver (HAL loopback plug-in)..."
-chmod +x "$ROOT_DIR/scripts/build_driver.sh"
-"$ROOT_DIR/scripts/build_driver.sh" "/tmp/MARCAudio.driver"
+chmod +x "$ROOT_DIR/app/scripts/build_driver.sh"
+"$ROOT_DIR/app/scripts/build_driver.sh" "/tmp/MARCAudio.driver"
 
 echo "==> Building MARC (release)..."
 TMPDIR=/tmp HOME=/tmp CLANG_MODULE_CACHE_PATH=/tmp/mc \
@@ -26,27 +26,27 @@ mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources/Fonts" "$ROO
 
 cp "$BIN_DIR/MARCApp" "$STAGE_APP/Contents/MacOS/MARCApp"
 cp "$BIN_DIR/marc" "$STAGE_APP/Contents/MacOS/marc"
-cp "$ROOT_DIR/Resources/Info.plist" "$STAGE_APP/Contents/Info.plist"
+cp "$ROOT_DIR/assets/Resources/Info.plist" "$STAGE_APP/Contents/Info.plist"
 cp -R "/tmp/MARCAudio.driver" "$STAGE_APP/Contents/Resources/MARCAudio.driver"
 rm -rf "$ROOT_DIR/build/MARCAudio.driver"
 cp -R "/tmp/MARCAudio.driver" "$ROOT_DIR/build/MARCAudio.driver"
 rm -rf "/tmp/MARCAudio.driver"
-if [ -d "$ROOT_DIR/Resources/Fonts" ]; then
-  cp -R "$ROOT_DIR/Resources/Fonts/"* "$STAGE_APP/Contents/Resources/Fonts/"
+if [ -d "$ROOT_DIR/assets/Resources/Fonts" ]; then
+  cp -R "$ROOT_DIR/assets/Resources/Fonts/"* "$STAGE_APP/Contents/Resources/Fonts/"
 fi
-if [ -d "$ROOT_DIR/Resources/AppIcon.iconset" ]; then
+if [ -d "$ROOT_DIR/assets/Resources/AppIcon.iconset" ]; then
   rm -rf /tmp/AppIcon.iconset /tmp/AppIcon.icns
-  cp -R "$ROOT_DIR/Resources/AppIcon.iconset" /tmp/AppIcon.iconset
+  cp -R "$ROOT_DIR/assets/Resources/AppIcon.iconset" /tmp/AppIcon.iconset
   iconutil -c icns /tmp/AppIcon.iconset -o /tmp/AppIcon.icns
-  cp /tmp/AppIcon.icns "$ROOT_DIR/Resources/AppIcon.icns"
+  cp /tmp/AppIcon.icns "$ROOT_DIR/assets/Resources/AppIcon.icns"
   rm -rf /tmp/AppIcon.iconset /tmp/AppIcon.icns
 fi
-if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
-  cp "$ROOT_DIR/Resources/AppIcon.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
+if [ -f "$ROOT_DIR/assets/Resources/AppIcon.icns" ]; then
+  cp "$ROOT_DIR/assets/Resources/AppIcon.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
 fi
 for icon_res in MARC-MenuBar.png MARC-MenuBar@2x.png MARC-MenuBar-Muted.png MARC-MenuBar-Muted@2x.png; do
-  if [ -f "$ROOT_DIR/Resources/IconAssets/$icon_res" ]; then
-    cp "$ROOT_DIR/Resources/IconAssets/$icon_res" "$STAGE_APP/Contents/Resources/$icon_res"
+  if [ -f "$ROOT_DIR/assets/Resources/IconAssets/$icon_res" ]; then
+    cp "$ROOT_DIR/assets/Resources/IconAssets/$icon_res" "$STAGE_APP/Contents/Resources/$icon_res"
   fi
 done
 printf "APPL????" > "$STAGE_APP/Contents/PkgInfo"
@@ -69,10 +69,10 @@ rm -rf "$HOME/Applications/MARC.app"
 cp -R "$STAGE_APP" "$HOME/Applications/MARC.app"
 rm -rf "$STAGE_APP"
 
-echo "==> Generating 3 Apple Shortcuts in $ROOT_DIR/Shortcuts..."
-python3 "$ROOT_DIR/scripts/generate_shortcuts.py" "$ROOT_DIR/Shortcuts" --sign
+echo "==> Generating 3 Apple Shortcuts in $ROOT_DIR/assets/Shortcuts..."
+python3 "$ROOT_DIR/app/scripts/generate_shortcuts.py" "$ROOT_DIR/assets/Shortcuts" --sign
 
 echo "==> Done!"
 echo "App:       $HOME/Applications/MARC.app (and $APP_OUT)"
 echo "CLI:       $HOME/.local/bin/marc"
-echo "Shortcuts: $ROOT_DIR/Shortcuts/"
+echo "Shortcuts: $ROOT_DIR/assets/Shortcuts/"

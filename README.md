@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="Resources/AppIcon.png" alt="MARC Logo" width="128" height="128" />
+  <img src="assets/Resources/AppIcon.png" alt="MARC Logo" width="128" height="128" />
 </p>
 
 <h1 align="center">MARC — Multi Audio Routing Control</h1>
 
 <p align="center">
-  <strong>Control your Mac speakers, external DDC/CI display speakers (e.g. BenQ MA270U), and Multi-Output Device volume from your macOS Menu Bar, 2-key shortcuts, Magic Keyboard keys, Apple Shortcuts, and CLI.</strong>
+  <strong>Control your Mac speakers, external monitors, and Bluetooth speakers together from one macOS Menu Bar widget, your keyboard volume keys, and a clean spatial desk grid.</strong>
 </p>
 
 <p align="center">
@@ -14,83 +14,89 @@
   </a>
 </p>
 
-> **Download:** [**MARC.dmg (Direct Download)**](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg) · [GitHub Releases](https://github.com/sriloksagar/MARC/releases) — Apple Silicon (`arm64`), macOS 14+
+<p align="center">
+  <strong><a href="https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg">Direct Download (MARC.dmg)</a></strong> · <a href="https://github.com/sriloksagar/MARC/releases">GitHub Releases</a> · Apple Silicon (<code>arm64</code>), macOS 14+
+</p>
+
+---
+
+## Install in 3 Steps
+
+1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg)** *(or grab a versioned build from [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
+2. **Open `MARC.dmg` and drag `MARC.app` into `Applications`.**
+   > **First Launch (Gatekeeper):** Because MARC is ad-hoc signed, right-click `MARC.app` → **Open** *(or allow it under **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/MARC.app`)*.
+3. **Open MARC from your Menu Bar** and click **Detect Audio Outputs** — MARC automatically groups your Mac speakers, monitor, and speakers and balances them right away.
+
+*(Optional: Drag `marc` from the DMG to `~/.local/bin/marc` for CLI control, and double-click the files in `Shortcuts/` inside the DMG to add Apple Shortcuts.)*
 
 ---
 
 ## Why MARC?
 
-When you combine your built-in Mac speakers and an external monitor (such as a **BenQ MA270U**) into a macOS **Multi-Output Device**:
-- macOS disables native volume keys (`🚫`) because Aggregate/Multi-Output devices and HDMI/USB-C/DisplayPort monitors do not expose CoreAudio volume controls.
-- External monitors like the BenQ MA270U control speaker volume over hardware **DDC/CI** (`IOAVService`, VCP `0x62` & `0x8D`), not CoreAudio.
+macOS disables native volume keys (`🚫`) whenever you play audio across multiple outputs (such as your **Mac mini + external monitor**, or desk + **Bluetooth speakers**), and external displays rely on hardware **DDC/CI** rather than macOS audio sliders.
 
-**MARC** bridges CoreAudio + Apple Silicon DDC/CI into one lightweight Menu Bar widget, CLI, and shortcut system.
+**MARC fixes that in one lightweight Menu Bar app:**
 
----
-
-## Features
-
-- **Menu Bar Widget (`MARC.app`)** with interactive Control-Center-style volume bars:
-  - **Combined** master volume bar + mute toggle
-  - **Mac mini / Built-in Speakers** independent bar (CoreAudio)
-  - **External Display (BenQ MA270U)** independent bar (coalesced DDC/CI over `IOAVService`)
-  - **4 Sound Profiles**:
-    - **Flat** — Equal `%` across active permitted outputs (`1:1`)
-    - **Stereo-Mix** — Mac `75%` • Display `45%` (balanced stereo fullness, scales proportionally)
-    - **Voice** — Mac `80%` • Display `20%` (centered vocal clarity)
-    - **Custom** — Unlocks individual device sliders & mute buttons (locked in preset modes to prevent drift)
-  - **"Detect Audio Outputs" & Auto Multi-Output**: Scans CoreAudio, `IOBluetooth`, and Apple Silicon DDC/CI (`VCP 0x62` / `0x8D`), excludes headphones (`3.5mm`, Bluetooth, USB headsets) with manual override support, automatically creates **`MARC Multi-Output`** if you haven't set up a Multi-Output Device in Audio MIDI Setup yet, and recalibrates profile ratios for your connected speakers
-  - **Spatial Arrangement (`Automatic` & `Manual`)**: Arrange each speaker using **5 directional keys** (`Left`, `Up`, `Center`, `Down`, `Right`) and **Distance** (`Close`, `Normal`, `Far`)—or run **Automatic** acoustic sweeps across each speaker one-by-one using your microphone (`AVAudioEngine` + `Accelerate` DSP) to calibrate mix levels and Left/Right stereo balance automatically
-  - Active audio output switcher & on-screen translucent Volume HUD
-- **2-Key Global Shortcuts** (work immediately, no Accessibility permission required, fully customizable):
-  - **Combined**: `⌃=` (Up) · `⌃-` (Down) · `⌃0` (Mute)
-  - **Mac**: `⌃.` (Up) · `⌃,` (Down) · `⌃'` (Mute)
-  - **Desktop / Monitor**: `⌃9` (Up) · `⌃8` (Down) · `⌃7` (Mute)
-- **Magic Keyboard Volume Keys (`F10` / `F11` / `F12`)**:
-  - Optional `CGEventTap` interception when the active output lacks native CoreAudio volume (leaves Bluetooth headphones untouched).
-- **3 Apple Shortcuts** (`Shortcuts/`):
-  - `Combined Volume.shortcut` · `Mac Volume.shortcut` · `Desktop Volume.shortcut`
-- **CLI Tool (`marc`)**: Control profiles, levels, and mute from terminal or scripts.
+- **One Master Control + Individual Faders**: Adjust Combined Volume from the Menu Bar, your Magic Keyboard (`F10`/`F11`/`F12`), global shortcuts, or the translucent on-screen Volume HUD — with hardware-style LED dots, power toggle, and Trackpad/Mouse haptics.
+- **4 Sound Modes**:
+  - **Flat** — Balanced loudness across speakers.
+  - **Stereo-Mix** — Full stereo blend (for example `75%` near-field Mac + `45%` monitor, with automatic headroom for high-wattage Bluetooth speakers like Marshall & JBL).
+  - **Voice** — Crisp vocal clarity anchored on your near-field speaker.
+  - **Custom** — Unlock per-speaker sliders and individual mutes with your own saved mix per mode.
+- **3×3 Spatial Arrangement & Delay Sync**: Drag speaker tiles across a 3×3 room layout in **Manual** mode or run **Automatic** microphone calibration to align Left/Right stereo separation and keep wired + Bluetooth speakers in sync.
+- **Headphone-Safe & Automatic Multi-Output**: Keeps wired/Bluetooth headphones untouched so multi-speaker routing never plays through your earbuds, and creates **MARC Multi-Output** automatically if you haven't set one up in Audio MIDI Setup.
 
 ---
 
-## Installation
+<br/>
 
-### Option 1: Install from `.dmg` (Recommended)
-1. Download [**`MARC.dmg`**](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg) (or grab a tagged release from [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).
-2. Open `MARC.dmg` and drag **`MARC.app`** into **Applications**.
-3. *(Optional)* Copy the bundled `marc` binary to `~/.local/bin/marc` (or `/usr/local/bin/marc`) if you want CLI & Apple Shortcuts support, and double-click the `.shortcut` files in `Shortcuts/` to import them into **Shortcuts.app**.
-4. **First launch (unsigned/ad-hoc Gatekeeper note):** Since `MARC.app` is ad-hoc signed, macOS may block opening a browser-downloaded `.app`. Either go to **System Settings → Privacy & Security → Open Anyway**, or run:
-   ```bash
-   xattr -cr /Applications/MARC.app
-   ```
+## Technical Details & Architecture
 
-### Option 2: Build from Source
-Requirements: **Apple Silicon Mac**, **macOS 14+**, **Xcode** (or Command Line Tools with Swift 6).
+### How It Works Under the Hood
+
+- **CoreAudio + Apple Silicon DDC/CI (`IOAVService`)**: Direct scalar volume/mute control for CoreAudio devices paired with coalesced DDC/CI (`VCP 0x62` volume, `VCP 0x8D` mute, and cached DDC reads) for external HDMI / USB-C / DisplayPort monitors.
+- **Modular Wattage & Acoustic Mixing (`SpeakerAcousticClassifier` + `VolumeMixStrategy`)**: Classifies connected speakers by physical tier (`compactNearField`, `desktopDisplay`, `portableHighWatt`, `roomHighWatt`) and applies headroom scaling when mixing high-output speakers (e.g., Marshall Acton, JBL Charge) alongside desk speakers.
+- **Virtual Spatial Audio DSP Driver (`MARCAudio.driver`)**: An optional CoreAudio HAL loopback plug-in (`AudioServerPlugin`) paired with a lock-minimal interleaved Float32 AUHAL ring buffer (`SpatialDSPRouter`) that activates *only* when L/R channel splitting, crossfeed, Bluetooth latency alignment (~150 ms), or software gain scaling is needed — bypassing to bit-exact native Multi-Output otherwise (`no DSP needed • mic off`), and entering standby on silence so macOS's mic indicator stays off when idle.
+- **Privacy-First Acoustic Calibration (`AcousticLocator`)**: Temporarily opens a physical microphone only during **Automatic** calibration sweeps (wideband multi-band sweeps + dedicated Left/Right hardware channel checks), ignores virtual loopback devices, computes 3×3 placements, and shuts down capture immediately afterward.
+
+### Default Keyboard Shortcuts
+
+Work globally out of the box without Accessibility permission (fully customizable in the **Shortcuts** tab):
+
+| Target | Volume Up | Volume Down | Mute Toggle |
+| :--- | :--- | :--- | :--- |
+| **Combined Volume** | `⌃=` | `⌃-` | `⌃0` |
+| **Mac Built-in** | `⌃.` | `⌃,` | `⌃'` |
+| **External Display** | `⌃9` | `⌃8` | `⌃7` |
+
+- **Magic Keyboard (`F10` / `F11` / `F12`)**: Optional `CGEventTap` interception when the active output lacks native CoreAudio volume (leaves headphones untouched).
+- **Apple Shortcuts (`assets/Shortcuts/`)**: `Combined Volume.shortcut`, `Mac Volume.shortcut`, and `Desktop Volume.shortcut`.
+
+### Optional Permissions
+
+- **Accessibility** *(optional)*: Required only if you enable **Magic Keyboard Keys (`F10`/`F11`/`F12`)** in the **Shortcuts** tab. *(If rebuilding ad-hoc from source, remove any stale `MARC` entry with `–` and re-add it so macOS refreshes the code signature.)*
+- **Microphone** *(optional)*: Requested only when running **Automatic** Spatial calibration; capture is torn down immediately when calibration finishes.
+- **Shortcuts**: Enable **Shortcuts → Settings → Advanced → Allow Running Scripts** to run the included `.shortcut` files.
+
+### Build from Source
+
+Requires **Apple Silicon Mac**, **macOS 14+**, and **Xcode** (or Command Line Tools with Swift 6).
 
 ```bash
 git clone https://github.com/sriloksagar/MARC.git
 cd MARC
-chmod +x build.sh scripts/package_dmg.sh
+chmod +x build.sh app/scripts/package_dmg.sh
 ./build.sh
 ```
 
-To package a `.dmg` locally after building:
+Run tests and package `.dmg`:
+
 ```bash
-./scripts/package_dmg.sh
-# Output: dist/MARC.dmg
+swift test --disable-sandbox
+./app/scripts/package_dmg.sh   # Output: dist/MARC.dmg
 ```
 
----
-
-## Optional Permissions
-
-- **Magic Keyboard `F10` / `F11` / `F12` keys**: Grant **MARC** access under **System Settings → Privacy & Security → Accessibility**. *(Note: if you rebuild from source with ad-hoc signing, remove the old `MARC` entry with `–` and re-add it so macOS refreshes the code hash.)*
-- **Apple Shortcuts (`Shortcuts/*.shortcut`)**: Enable **Shortcuts → Settings → Advanced → Allow Running Scripts**.
-
----
-
-## CLI Usage
+### CLI Usage (`marc`)
 
 ```bash
 marc list
@@ -104,13 +110,18 @@ marc device "BenQ" 45
 marc combined toggle-mute
 ```
 
+### Repository Layout
+
+- `app/` — Swift package sources (`MARCCore`, `MARCApp`, `MARCCLI`), HAL plug-in driver (`Driver/MARCAudio`), unit tests (`Tests/MARCCoreTests`), and build/packaging scripts (`scripts/`).
+- `assets/` — App icons, bundled `Montserrat-BoldItalic` font (`Resources/`), and signed Apple Shortcuts (`Shortcuts/`).
+- `dist/` — Packaged release disk image (`MARC.dmg`).
+- `.github/` — GitHub Actions release workflow (`release.yml`).
+
 ---
 
-## Authors
+## Authors & License
 
 - **Srilok Sagar** ([@sriloksagar](https://github.com/sriloksagar))
 - **Antigravity** (AI Co-Author, Google DeepMind)
 
-## License
-
-[MIT](LICENSE)
+Licensed under the [MIT License](LICENSE).

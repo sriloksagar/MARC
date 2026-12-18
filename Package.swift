@@ -14,6 +14,7 @@ let package = Package(
     targets: [
         .target(
             name: "MARCCore",
+            path: "app/Sources/MARCCore",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
@@ -26,11 +27,13 @@ let package = Package(
         ),
         .executableTarget(
             name: "MARCCLI",
-            dependencies: ["MARCCore"]
+            dependencies: ["MARCCore"],
+            path: "app/Sources/MARCCLI"
         ),
         .executableTarget(
             name: "MARCApp",
             dependencies: ["MARCCore"],
+            path: "app/Sources/MARCApp",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -40,7 +43,8 @@ let package = Package(
         ),
         .testTarget(
             name: "MARCCoreTests",
-            dependencies: ["MARCCore"]
+            dependencies: ["MARCCore"],
+            path: "app/Tests/MARCCoreTests"
         )
     ],
     swiftLanguageModes: [.v5]

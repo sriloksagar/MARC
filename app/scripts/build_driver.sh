@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DRIVER="${1:-$ROOT_DIR/build/MARCAudio.driver}"
 
 rm -rf "$OUT_DRIVER"
@@ -16,10 +16,10 @@ clang \
   -fvisibility=default \
   -framework CoreFoundation \
   -framework CoreAudio \
-  "$ROOT_DIR/Driver/MARCAudio/MARCAudioDriver.c" \
+  "$ROOT_DIR/app/Driver/MARCAudio/MARCAudioDriver.c" \
   -o "$OUT_DRIVER/Contents/MacOS/MARCAudio"
 
-cp "$ROOT_DIR/Driver/MARCAudio/Info.plist" "$OUT_DRIVER/Contents/Info.plist"
+cp "$ROOT_DIR/app/Driver/MARCAudio/Info.plist" "$OUT_DRIVER/Contents/Info.plist"
 printf "BNDL????" > "$OUT_DRIVER/Contents/PkgInfo"
 
 xattr -cr "$OUT_DRIVER"

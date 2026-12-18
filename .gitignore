@@ -3,8 +3,8 @@
 .swiftpm/
 build/
 dist/*
-Resources/AppIcon.iconset/
-Shortcuts/.*.unsigned.shortcut
+assets/Resources/AppIcon.iconset/
+assets/Shortcuts/.*.unsigned.shortcut
 *.unsigned.shortcut
 *.zip
 *.dmg

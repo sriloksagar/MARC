@@ -5,7 +5,7 @@ import CoreGraphics
 import CoreText
 
 let rootDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let assetsDir = rootDir.appendingPathComponent("Resources/IconAssets")
+let assetsDir = rootDir.appendingPathComponent("assets/Resources/IconAssets")
 try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
 
 // Remove old speaker-dial layers so IconAssets reflects pure MARC typography everywhere
@@ -17,7 +17,7 @@ for stale in [
     try? FileManager.default.removeItem(at: assetsDir.appendingPathComponent(stale))
 }
 
-let fontURL = rootDir.appendingPathComponent("Resources/Fonts/Montserrat-BoldItalic.ttf")
+let fontURL = rootDir.appendingPathComponent("assets/Resources/Fonts/Montserrat-BoldItalic.ttf")
 guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(fontURL as CFURL) as? [CTFontDescriptor],
       let firstDescriptor = descriptors.first else {
     fatalError("Failed to load Montserrat-BoldItalic.ttf at \(fontURL.path)")
@@ -231,13 +231,13 @@ func drawFullMacIcon(in ctx: CGContext) {
     ctx.restoreGState()
 }
 
-try renderPNG(width: 1024, height: 1024, to: rootDir.appendingPathComponent("Resources/AppIcon.png")) { ctx in
+try renderPNG(width: 1024, height: 1024, to: rootDir.appendingPathComponent("assets/Resources/AppIcon.png")) { ctx in
     drawFullMacIcon(in: ctx)
 }
 
 // MARK: - 4. Create AppIcon.iconset
 
-let iconsetDir = rootDir.appendingPathComponent("Resources/AppIcon.iconset")
+let iconsetDir = rootDir.appendingPathComponent("assets/Resources/AppIcon.iconset")
 try? FileManager.default.removeItem(at: iconsetDir)
 try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
 
@@ -288,6 +288,6 @@ var icnsData = Data("icns".utf8)
 var totalLen = UInt32(8 + bodyData.count).bigEndian
 icnsData.append(Data(bytes: &totalLen, count: 4))
 icnsData.append(bodyData)
-try icnsData.write(to: rootDir.appendingPathComponent("Resources/AppIcon.icns"))
+try icnsData.write(to: rootDir.appendingPathComponent("assets/Resources/AppIcon.icns"))
 
 print("Generated Montserrat-BoldItalic MARC typography assets, AppIcon.iconset, and AppIcon.icns")

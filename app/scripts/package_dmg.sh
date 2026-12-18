@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 APP_BUNDLE="$ROOT_DIR/build/MARC.app"
@@ -25,8 +25,8 @@ if [ -f "$ROOT_DIR/.build/release/marc" ]; then
   chmod +x "$STAGE_DIR/marc"
 fi
 
-if [ -d "$ROOT_DIR/Shortcuts" ]; then
-  cp -R "$ROOT_DIR/Shortcuts" "$STAGE_DIR/Shortcuts"
+if [ -d "$ROOT_DIR/assets/Shortcuts" ]; then
+  cp -R "$ROOT_DIR/assets/Shortcuts" "$STAGE_DIR/Shortcuts"
 fi
 
 hdiutil create \
