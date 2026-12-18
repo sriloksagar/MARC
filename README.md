@@ -98,7 +98,7 @@ chmod +x build.sh app/scripts/package_dmg.sh
 ./build.sh
 ```
 
-Run tests and package `.dmg`:
+Run tests and package `.dmg` *(running `swift test` requires full **Xcode**, since `XCTest` is not included in standalone Command Line Tools)*:
 
 ```bash
 swift test --disable-sandbox

@@ -15,6 +15,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Run unit tests
+        run: swift test --disable-sandbox
+
       - name: Build MARC.app, MARCAudio.driver, and CLI
         run: |
           chmod +x app/scripts/build_driver.sh
