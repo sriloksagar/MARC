@@ -27,7 +27,7 @@
    > **First Launch (Gatekeeper):** Because MARC is ad-hoc signed, right-click `MARC.app` → **Open** *(or allow it under **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/MARC.app`)*.
 3. **Open MARC from your Menu Bar** and click **Detect Audio Outputs** — MARC automatically groups your Mac speakers, monitor, and speakers and balances them right away.
 
-> **HDMI & Monitor Volume Note:** External display volume control uses hardware **DDC/CI** (`IOAVService`). Enable **DDC/CI** in your monitor's on-screen menu, and note that on some Apple Silicon Macs (such as M1 built-in HDMI ports) macOS blocks hardware DDC over built-in HDMI — **USB-C / DisplayPort** works reliably (and M2+ HDMI works on most displays).
+> **HDMI & Monitor Volume Note:** External display volume control uses hardware **DDC/CI** (`IOAVService`). Enable **DDC/CI** in your monitor's on-screen menu, and note that **M1 Macs, the entry-level M2 Mac mini, and the 2018 Intel Mac mini** block DDC over their built-in HDMI port — connect your monitor via **USB-C / DisplayPort** instead (a USB-C to HDMI adapter usually works).
 
 *(Optional: Drag `marc` from the DMG to `~/.local/bin/marc` for CLI control, and double-click the files in `Shortcuts/` inside the DMG to add Apple Shortcuts.)*
 
