@@ -12,6 +12,36 @@ public struct AudioDeviceInfo: Identifiable, Equatable, Sendable {
     public let hasVolume: Bool
     public let hasMute: Bool
     public let subdeviceIDs: [AudioDeviceID]
+
+    public init(
+        id: AudioDeviceID,
+        name: String,
+        uid: String,
+        transportType: UInt32,
+        isAggregate: Bool,
+        outChannels: Int,
+        hasVolume: Bool,
+        hasMute: Bool,
+        subdeviceIDs: [AudioDeviceID] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.uid = uid
+        self.transportType = transportType
+        self.isAggregate = isAggregate
+        self.outChannels = outChannels
+        self.hasVolume = hasVolume
+        self.hasMute = hasMute
+        self.subdeviceIDs = subdeviceIDs
+    }
+}
+
+public protocol CoreAudioQuerying: Sendable {
+    func allOutputDevices() -> [AudioDeviceInfo]
+    func defaultOutputDeviceID() -> AudioDeviceID?
+    func getVolume(deviceID: AudioDeviceID) -> Double?
+    func getMute(deviceID: AudioDeviceID) -> Bool?
+    func getDataSourceCode(_ id: AudioDeviceID) -> UInt32?
 }
 
 private let coreAudioListenerProc: AudioObjectPropertyListenerProc = { _, _, _, clientData in
@@ -21,7 +51,7 @@ private let coreAudioListenerProc: AudioObjectPropertyListenerProc = { _, _, _, 
     return noErr
 }
 
-public final class CoreAudioController: @unchecked Sendable {
+public final class CoreAudioController: CoreAudioQuerying, @unchecked Sendable {
     public var onChange: (() -> Void)?
 
     private var systemListenerInstalled = false

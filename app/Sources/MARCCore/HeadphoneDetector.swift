@@ -2,9 +2,26 @@ import Foundation
 import CoreAudio
 import IOBluetooth
 
-public struct HeadphoneCheckResult: Sendable {
+public struct HeadphoneCheckResult: Equatable, Sendable {
     public let isHeadphone: Bool
     public let reason: String?
+
+    public init(isHeadphone: Bool, reason: String?) {
+        self.isHeadphone = isHeadphone
+        self.reason = reason
+    }
+}
+
+public protocol BluetoothDeviceInspecting: Sendable {
+    func inspectBluetoothHeadphone(deviceName: String, uid: String) -> HeadphoneCheckResult?
+}
+
+public struct IOBluetoothDeviceInspector: BluetoothDeviceInspecting {
+    public init() {}
+
+    public func inspectBluetoothHeadphone(deviceName: String, uid: String) -> HeadphoneCheckResult? {
+        HeadphoneDetector.checkBluetoothCoD(deviceName: deviceName, uid: uid)
+    }
 }
 
 public enum HeadphoneDetector {
@@ -14,7 +31,11 @@ public enum HeadphoneDetector {
         "wh-1000", "wf-1000", "beats", "bose qc", "2 hp", " hp"
     ]
 
-    public static func inspect(device: AudioDeviceInfo, coreAudio: CoreAudioController) -> HeadphoneCheckResult {
+    public static func inspect(
+        device: AudioDeviceInfo,
+        coreAudio: any CoreAudioQuerying,
+        bluetooth: any BluetoothDeviceInspecting = IOBluetoothDeviceInspector()
+    ) -> HeadphoneCheckResult {
         let lowerName = device.name.lowercased()
 
         // 1. Wired 3.5mm jack on built-in audio: 'hdpn' = Headphones vs 'ispk' = Internal Speakers
@@ -31,7 +52,7 @@ public enum HeadphoneDetector {
         // 2. Bluetooth devices: query IOBluetooth Class of Device (CoD) first
         if device.transportType == kAudioDeviceTransportTypeBluetooth
             || device.transportType == kAudioDeviceTransportTypeBluetoothLE {
-            if let btResult = checkBluetoothCoD(deviceName: device.name, uid: device.uid) {
+            if let btResult = bluetooth.inspectBluetoothHeadphone(deviceName: device.name, uid: device.uid) {
                 return btResult
             }
             if matchesHeadphoneKeyword(lowerName) {
@@ -52,7 +73,7 @@ public enum HeadphoneDetector {
         headphoneKeywords.contains { lowerName.contains($0) }
     }
 
-    private static func checkBluetoothCoD(deviceName: String, uid: String) -> HeadphoneCheckResult? {
+    fileprivate static func checkBluetoothCoD(deviceName: String, uid: String) -> HeadphoneCheckResult? {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
             return nil
         }

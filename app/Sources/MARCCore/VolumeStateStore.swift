@@ -151,7 +151,11 @@ public enum VolumeStateStore {
     }
 
     public static func load() -> SharedVolumeConfig {
-        guard let data = try? Data(contentsOf: configURL),
+        load(from: configURL)
+    }
+
+    public static func load(from url: URL) -> SharedVolumeConfig {
+        guard let data = try? Data(contentsOf: url),
               let cfg = try? JSONDecoder().decode(SharedVolumeConfig.self, from: data) else {
             return .default
         }
@@ -159,7 +163,10 @@ public enum VolumeStateStore {
     }
 
     public static func save(_ config: SharedVolumeConfig) {
-        let url = configURL
+        save(config, to: configURL)
+    }
+
+    public static func save(_ config: SharedVolumeConfig, to url: URL) {
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(config) {

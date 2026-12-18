@@ -31,9 +31,67 @@ public struct DDCDisplayDevice: Equatable, Sendable {
     public let maxVolume: Int
     public let normalizedVolume: Double
     public let isMuted: Bool
+
+    public init(
+        key: String,
+        unit: Int,
+        edidHexPrefix: String?,
+        supportsAudioVolume: Bool,
+        rawVolume: Int,
+        maxVolume: Int,
+        normalizedVolume: Double,
+        isMuted: Bool
+    ) {
+        self.key = key
+        self.unit = unit
+        self.edidHexPrefix = edidHexPrefix
+        self.supportsAudioVolume = supportsAudioVolume
+        self.rawVolume = rawVolume
+        self.maxVolume = maxVolume
+        self.normalizedVolume = normalizedVolume
+        self.isMuted = isMuted
+    }
 }
 
-public final class DDCDisplayManager: @unchecked Sendable {
+public protocol DDCDisplayQuerying: Sendable {
+    func discoverAllDisplays(probeAudio: Bool) -> [DDCDisplayDevice]
+    func cachedDisplays() -> [DDCDisplayDevice]
+}
+
+public final class DDCDisplayManager: DDCDisplayQuerying, @unchecked Sendable {
+    /// Converts a normalized 0.0–1.0 scalar volume into a clamped hardware DDC/CI VCP value in 0...max(maxVolume, 1).
+    public static func rawVolume(from normalized: Double, maxVolume: Int) -> UInt16 {
+        let clamped = min(max(normalized, 0.0), 1.0)
+        let safeMax = max(maxVolume, 1)
+        let scaled = Int(round(clamped * Double(safeMax)))
+        return UInt16(min(max(scaled, 0), safeMax))
+    }
+
+    /// Converts a raw hardware DDC/CI volume reading into a clamped normalized 0.0–1.0 value.
+    public static func normalizedVolume(from raw: Int, maxVolume: Int) -> Double {
+        let safeMax = max(maxVolume, 1)
+        let clampedRaw = min(max(raw, 0), safeMax)
+        return min(max(Double(clampedRaw) / Double(safeMax), 0.0), 1.0)
+    }
+
+    /// Builds a 6-byte DDC/CI VCP write payload with big-endian 16-bit value and XOR checksum.
+    public static func vcpWritePacket(vcp: UInt8, value: UInt16) -> [UInt8] {
+        let hi = UInt8((value >> 8) & 0xFF)
+        let lo = UInt8(value & 0xFF)
+        var buf: [UInt8] = [0x84, 0x03, vcp, hi, lo, 0]
+        buf[5] = 0x6E ^ 0x51 ^ buf[0] ^ buf[1] ^ buf[2] ^ buf[3] ^ buf[4]
+        return buf
+    }
+
+    /// Decodes an 11-byte DDC/CI VCP Get Feature reply into big-endian current and maximum values.
+    public static func parseVCPReply(_ reply: [UInt8], expectedVCP: UInt8) -> (current: UInt16, max: UInt16)? {
+        guard reply.count >= 10, reply[2] == 0x02, reply[4] == expectedVCP else {
+            return nil
+        }
+        let maxVal = (UInt16(reply[6]) << 8) | UInt16(reply[7])
+        let curVal = (UInt16(reply[8]) << 8) | UInt16(reply[9])
+        return (curVal, maxVal)
+    }
     private enum VCP {
         static let audioVolume: UInt8 = 0x62
         static let audioMute: UInt8 = 0x8D
@@ -124,7 +182,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
             stateLock.unlock()
             ddcQueue.async { [weak self] in
                 guard let self, let refreshed = self.discoverAndGetChannelLocked(key: key) else { return }
-                let raw = UInt16(round(clamped * Double(max(refreshed.maxVolume, 1))))
+                let raw = Self.rawVolume(from: clamped, maxVolume: refreshed.maxVolume)
                 _ = self.writeVCPLocked(refreshed.service, vcp: VCP.audioVolume, value: raw)
             }
             return
@@ -178,7 +236,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
             if let vol = readVCPLocked(ch.service, vcp: VCP.audioVolume), vol.max > 0 {
                 ch.maxVolume = Int(vol.max)
             }
-            let raw = UInt16(round(clamped * Double(max(ch.maxVolume, 1))))
+            let raw = Self.rawVolume(from: clamped, maxVolume: ch.maxVolume)
             let ok = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
             if ok {
                 stateLock.withLock {
@@ -262,7 +320,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
                 usleep(20_000)
                 let mute = readVCPLocked(av, vcp: VCP.audioMute)
                 let isMuted = (mute?.current == 1)
-                let norm = min(max(Double(vol.current) / Double(maxVal), 0.0), 1.0)
+                let norm = Self.normalizedVolume(from: Int(vol.current), maxVolume: maxVal)
                 let dev = DDCDisplayDevice(
                     key: key,
                     unit: unit,
@@ -305,7 +363,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
     private func updateCachedDeviceLocked(key: String, volume: Double?, muted: Bool?) {
         guard let existing = cachedDevicesByKey[key] else { return }
         let nextVol = volume ?? existing.normalizedVolume
-        let nextRaw = volume.map { Int(round($0 * Double(max(existing.maxVolume, 1)))) } ?? existing.rawVolume
+        let nextRaw = volume.map { Int(Self.rawVolume(from: $0, maxVolume: existing.maxVolume)) } ?? existing.rawVolume
         let nextMuted = muted ?? existing.isMuted
         cachedDevicesByKey[key] = DDCDisplayDevice(
             key: key,
@@ -328,7 +386,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
         usleep(20_000)
         let mute = readVCPLocked(ch.service, vcp: VCP.audioMute)
         let isMuted = (mute?.current == 1)
-        let norm = min(max(Double(vol.current) / Double(maxVal), 0.0), 1.0)
+        let norm = Self.normalizedVolume(from: Int(vol.current), maxVolume: maxVal)
         return DDCDisplayDevice(
             key: ch.key,
             unit: ch.unit,
@@ -360,13 +418,13 @@ public final class DDCDisplayManager: @unchecked Sendable {
                 _ = writeVCPLocked(ch.service, vcp: VCP.audioMute, value: 2)
                 usleep(50_000)
                 if let volTarget = nextVol {
-                    let raw = UInt16(round(volTarget * Double(max(ch.maxVolume, 1))))
+                    let raw = Self.rawVolume(from: volTarget, maxVolume: ch.maxVolume)
                     _ = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
                     usleep(40_000)
                 }
             } else {
                 if let volTarget = nextVol {
-                    let raw = UInt16(round(volTarget * Double(max(ch.maxVolume, 1))))
+                    let raw = Self.rawVolume(from: volTarget, maxVolume: ch.maxVolume)
                     _ = writeVCPLocked(ch.service, vcp: VCP.audioVolume, value: raw)
                     usleep(40_000)
                 }
@@ -415,10 +473,8 @@ public final class DDCDisplayManager: @unchecked Sendable {
                 if attempt == 0 { usleep(30_000) }
                 continue
             }
-            if reply[2] == 0x02 && reply[4] == vcp {
-                let maxVal = (UInt16(reply[6]) << 8) | UInt16(reply[7])
-                let curVal = (UInt16(reply[8]) << 8) | UInt16(reply[9])
-                return (curVal, maxVal)
+            if let parsed = Self.parseVCPReply(reply, expectedVCP: vcp) {
+                return parsed
             }
             if attempt == 0 { usleep(30_000) }
         }
@@ -426,10 +482,7 @@ public final class DDCDisplayManager: @unchecked Sendable {
     }
 
     private func writeVCPLocked(_ service: CFTypeRef, vcp: UInt8, value: UInt16) -> Bool {
-        let hi = UInt8((value >> 8) & 0xFF)
-        let lo = UInt8(value & 0xFF)
-        var buf: [UInt8] = [0x84, 0x03, vcp, hi, lo, 0]
-        buf[5] = 0x6E ^ 0x51 ^ buf[0] ^ buf[1] ^ buf[2] ^ buf[3] ^ buf[4]
+        var buf = Self.vcpWritePacket(vcp: vcp, value: value)
         for attempt in 0..<2 {
             if IOAVServiceWriteI2C(service, 0x37, 0x51, &buf, UInt32(buf.count)) == kIOReturnSuccess {
                 return true

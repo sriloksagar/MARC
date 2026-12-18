@@ -2,12 +2,18 @@ import Foundation
 import CoreAudio
 
 public final class DeviceDiscoveryEngine: @unchecked Sendable {
-    public let coreAudio: CoreAudioController
-    public let ddcManager: DDCDisplayManager
+    public let coreAudio: any CoreAudioQuerying
+    public let ddcManager: any DDCDisplayQuerying
+    public let bluetoothInspector: any BluetoothDeviceInspecting
 
-    public init(coreAudio: CoreAudioController, ddcManager: DDCDisplayManager) {
+    public init(
+        coreAudio: any CoreAudioQuerying,
+        ddcManager: any DDCDisplayQuerying,
+        bluetoothInspector: any BluetoothDeviceInspecting = IOBluetoothDeviceInspector()
+    ) {
         self.coreAudio = coreAudio
         self.ddcManager = ddcManager
+        self.bluetoothInspector = bluetoothInspector
     }
 
     public func detectOutputs(probeDDC: Bool = true, config: SharedVolumeConfig = VolumeStateStore.load()) -> DiscoverySnapshot {
@@ -27,7 +33,7 @@ public final class DeviceDiscoveryEngine: @unchecked Sendable {
 
         // Inspect all non-aggregate physical output devices (exclude our own virtual HAL loopback device)
         for dev in allDevices where !dev.isAggregate && dev.uid != SpatialDriverInstaller.driverUID {
-            let hp = HeadphoneDetector.inspect(device: dev, coreAudio: coreAudio)
+            let hp = HeadphoneDetector.inspect(device: dev, coreAudio: coreAudio, bluetooth: bluetoothInspector)
             let forceInclude = config.forceIncludedIDs.contains(dev.uid)
             let forceExclude = config.forceExcludedIDs.contains(dev.uid)
 
