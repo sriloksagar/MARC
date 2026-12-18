@@ -85,18 +85,20 @@ public struct VolumeBarSlider: View {
                     Group {
                         if useMARCLogo {
                             Text("MARC")
-                                .font(.custom("Montserrat-BoldItalic", size: 8.5))
+                                .font(.custom("Montserrat-BoldItalic", size: 7.5))
                                 .tracking(-0.2)
-                                .fixedSize()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 2)
                         } else {
                             Image(systemName: isMuted ? mutedIcon : icon)
                                 .font(.system(size: 12.5, weight: .semibold))
                         }
                     }
                     .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
-                    .frame(width: useMARCLogo ? 36 : 28, height: 28)
+                    .frame(width: 28, height: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: useMARCLogo ? 14 : 14, style: .continuous)
+                        Circle()
                             .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
                     )
                 }
@@ -353,24 +355,26 @@ public struct VerticalMixerFader: View {
                     Group {
                         if useMARCLogo {
                             Text("MARC")
-                                .font(.custom("Montserrat-BoldItalic", size: 7.5))
-                                .tracking(-0.2)
-                                .fixedSize()
+                                .font(.custom("Montserrat-BoldItalic", size: 6.4))
+                                .tracking(-0.25)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 1.5)
                         } else {
                             Image(systemName: isMuted ? mutedIcon : icon)
                                 .font(.system(size: 11, weight: .semibold))
                         }
                     }
                     .foregroundStyle(isMuted || !isInteractive ? Color.secondary : Color.primary)
-                    .frame(width: useMARCLogo ? 30 : 24, height: useMARCLogo ? 18 : 24)
+                    .frame(width: 24, height: 24)
                     .background(
-                        Capsule(style: .continuous)
+                        Circle()
                             .fill(isMuted || !isInteractive ? Color.primary.opacity(0.08) : accentColor.opacity(0.18))
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(!isInteractive)
-                .position(x: 24, y: useMARCLogo ? 26 : 25)
+                .position(x: 24, y: 25)
                 .help(isLocked ? "Switch to Custom to edit individually" : (isMuted ? "Unmute \(title)" : "Mute \(title)"))
             }
             .frame(width: 48, height: 38)
