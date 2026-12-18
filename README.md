@@ -9,20 +9,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg">
+  <a href="https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg">
     <img src="https://img.shields.io/badge/Download-MARC.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download MARC.dmg" />
   </a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg">Direct Download (MARC.dmg)</a></strong> · <a href="https://github.com/sriloksagar/MARC/releases">GitHub Releases</a> · Apple Silicon (<code>arm64</code>), macOS 14+
+  <strong><a href="https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg">Direct Download (MARC.dmg v2.0.0)</a></strong> · <a href="https://github.com/sriloksagar/MARC/releases">GitHub Releases</a> · Apple Silicon (<code>arm64</code>), macOS 14+
 </p>
 
 ---
 
 ## Install in 3 Steps
 
-1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/raw/main/dist/MARC.dmg)** *(or grab a versioned build from [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
+1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/releases/download/v2.0.0/MARC.dmg)** *(or browse all builds under [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
 2. **Open `MARC.dmg` and drag `MARC.app` into `Applications`.**
    > **First Launch (Gatekeeper):** Because MARC is ad-hoc signed, right-click `MARC.app` → **Open** *(or allow it under **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/MARC.app`)*.
 3. **Open MARC from your Menu Bar** and click **Detect Audio Outputs** — MARC automatically groups your Mac speakers, monitor, and speakers and balances them right away.
@@ -114,7 +114,6 @@ marc combined toggle-mute
 
 - `app/` — Swift package sources (`MARCCore`, `MARCApp`, `MARCCLI`), HAL plug-in driver (`Driver/MARCAudio`), unit tests (`Tests/MARCCoreTests`), and build/packaging scripts (`scripts/`).
 - `assets/` — App icons, bundled `Montserrat-BoldItalic` font (`Resources/`), and signed Apple Shortcuts (`Shortcuts/`).
-- `dist/` — Packaged release disk image (`MARC.dmg`).
 - `.github/` — GitHub Actions release workflow (`release.yml`).
 
 ---
