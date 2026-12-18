@@ -22,6 +22,13 @@
 
 ## Install in 3 Steps
 
+**Or via Homebrew:**
+```bash
+brew install --cask sriloksagar/marc/marc
+xattr -cr /Applications/MARC.app
+```
+> *MARC is ad-hoc signed; `xattr -cr /Applications/MARC.app` clears the Gatekeeper quarantine flag (or pass `--no-quarantine`).*
+
 1. **Download [`MARC.dmg`](https://github.com/sriloksagar/MARC/releases/latest/download/MARC.dmg)** *(or browse all builds under [GitHub Releases](https://github.com/sriloksagar/MARC/releases)).*
 2. **Open `MARC.dmg` and drag `MARC.app` into `Applications`.**
    > **First Launch (Gatekeeper):** Because MARC is ad-hoc signed, right-click `MARC.app` → **Open** *(or allow it under **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/MARC.app`)*.
